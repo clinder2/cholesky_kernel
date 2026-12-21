@@ -9,10 +9,12 @@ each group must be 2-D tensors of the same shape, dtype, and device. For example
 ```python
 from shampoo_package.SCIShampoo import SCIShampoo
 
-optimizer = SCIShampoo([model.layer.weight], {
+optimizer = SCIShampoo([model.layer.weight], {  # weight must be CUDA float32
     "lr": 0.01,
     "beta": 0.9,
     "matrix_eps": 1e-6,
+    "sci_iterations": 60,
+    "sci_tolerance": 1e-5,
 })
 ```
 
@@ -24,13 +26,19 @@ use `4` (inverse fourth-root degree) or `-0.25` (equivalent exponent).
 Both optimizers graft the resulting direction to an Adagrad update norm.
 SCIShampoo takes the symmetric square root, then the lower Cholesky factor,
 then its inverse; this generally differs from a symmetric inverse fourth root.
-The current matrix-power implementation uses eigendecomposition for correctness,
-not the custom CUDA kernel.
+SCIShampoo requires CUDA float32 parameters. On the first active step it uses
+`torch.utils.cpp_extension.load_inline` to build the CUDA extension, requiring a
+CUDA-enabled PyTorch installation, CUDA toolkit (nvcc), a compatible host C++
+compiler, and Ninja. Subsequent calls reuse the extension. The wrapper checks
+the kernel's per-matrix status on the host, synchronizing the current stream;
+failed convergence raises an error rather than applying invalid updates.
+`sci_iterations` and `sci_tolerance` control Newton-Schulz convergence checks.
 
-Run the CPU correctness tests from the repository root:
+Run the SCI extension tests from the repository root (CUDA tests are skipped
+without a CUDA GPU):
 
 ```sh
-.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -p test_sci_extension.py -v
 ```
 
 ## Standalone SCI CUDA kernel
@@ -38,8 +46,8 @@ Run the CPU correctness tests from the repository root:
 `csrc/sci_kernel.cuh` provides `sci_launch` for batches of contiguous row-major
 FP32 matrices. For each matrix it computes
 `inverse(cholesky(sqrt(A + epsilon I)))`. This is a lower-triangular inverse
-factor, not the symmetric matrix power `(A + epsilon I)^(-1/4)`. It is not yet
-connected to PyTorch.
+factor, not the symmetric matrix power `(A + epsilon I)^(-1/4)`. The SCIShampoo
+optimizer calls this through the PyTorch wrapper in `csrc/sci_torch.cuh`.
 
 For `N <= 32` the original single-block fused implementation uses four shared
 matrix buffers. Larger matrices use a multi-launch pipeline: Newton-Schulz

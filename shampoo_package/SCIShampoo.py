@@ -1,12 +1,30 @@
 import torch
 from torch.optim import Optimizer
+from functools import lru_cache
+from pathlib import Path
 
 if __package__:
-    from .utils import ComputePower
     from .Grafting import AdagradGraft
 else:
-    from utils import ComputePower
     from Grafting import AdagradGraft
+
+
+@lru_cache(maxsize=1)
+def _load_sci_extension():
+    from torch.utils.cpp_extension import load_inline
+
+    csrc = Path(__file__).resolve().parent.parent / "csrc"
+    return load_inline(
+        name="sci_shampoo_cuda",
+        cpp_sources=(
+            "torch::Tensor LaunchSCI(torch::Tensor input, int64_t iterations, "
+            "double epsilon, double tolerance);"
+        ),
+        cuda_sources='#include "sci_torch.cuh"',
+        functions=["LaunchSCI"],
+        extra_include_paths=[str(csrc)],
+        with_cuda=True,
+    )
 
 
 class SCIShampoo(Optimizer):
@@ -47,6 +65,8 @@ class SCIShampoo(Optimizer):
                 continue
             if any(params[i].grad.is_sparse for i in active):
                 raise ValueError("Sparse gradients are not supported.")
+            if params[0].device.type != "cuda" or params[0].dtype != torch.float32:
+                raise ValueError("SCIShampoo requires CUDA float32 parameters.")
 
             state = self.state[params[0]]
             L, R = state["L"], state["R"]
@@ -59,16 +79,19 @@ class SCIShampoo(Optimizer):
             beta = group["beta"]
 
             # Update statistics only for parameters that have gradients.
-            L[indices] = torch.lerp(L[indices], g @ g.mT, 1 - beta)
-            R[indices] = torch.lerp(R[indices], g.mT @ g, 1 - beta)
+            next_L = torch.lerp(L[indices], g @ g.mT, 1 - beta)
+            next_R = torch.lerp(R[indices], g.mT @ g, 1 - beta)
 
             matrix_eps = group.get("matrix_eps", 1e-6)
-            left = ComputePower(L[indices], 0.5, ridge_epsilon=matrix_eps)
-            right = ComputePower(R[indices], 0.5, ridge_epsilon=matrix_eps)
-            left = torch.linalg.inv(torch.linalg.cholesky(left))
-            right = torch.linalg.inv(torch.linalg.cholesky(right))
+            iterations = group.get("sci_iterations", 60)
+            tolerance = group.get("sci_tolerance", 1e-5)
+            extension = _load_sci_extension()
+            left = extension.LaunchSCI(next_L.contiguous(), iterations, matrix_eps, tolerance)
+            right = extension.LaunchSCI(next_R.contiguous(), iterations, matrix_eps, tolerance)
             update = left @ g @ right.mT
 
+            L[indices] = next_L
+            R[indices] = next_R
             graft = AdagradGraft(None, grads, statistics=state["graft_statistics"])
             graft.add_statistics(grads)
             graft_grad = graft.precondition_gradient(grads)[indices]
