@@ -14,6 +14,7 @@ def _load_sci_extension():
     from torch.utils.cpp_extension import load_inline
 
     csrc = Path(__file__).resolve().parent.parent / "csrc"
+    print(csrc)
     return load_inline(
         name="sci_shampoo_cuda",
         cpp_sources=(
