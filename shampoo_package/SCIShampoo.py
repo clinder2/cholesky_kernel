@@ -13,8 +13,8 @@ else:
 def _load_sci_extension():
     from torch.utils.cpp_extension import load_inline
 
+    print("hello")
     csrc = Path(__file__).resolve().parent.parent / "csrc"
-    print(csrc)
     return load_inline(
         name="sci_shampoo_cuda",
         cpp_sources=(
@@ -25,6 +25,7 @@ def _load_sci_extension():
         functions=["LaunchSCI"],
         extra_include_paths=[str(csrc)],
         with_cuda=True,
+        verbose=True
     )
 
 
