@@ -87,6 +87,7 @@ class SCIShampoo(Optimizer):
             next_R = torch.lerp(R[indices], g.mT @ g, 1 - beta)
 
             if not self.kernel:
+                print("no kernel")
                 matrix_eps = group.get("matrix_eps", 1e-6)
                 left = ComputePower(L[indices], 0.5, ridge_epsilon=matrix_eps)
                 right = ComputePower(R[indices], 0.5, ridge_epsilon=matrix_eps)
@@ -95,6 +96,7 @@ class SCIShampoo(Optimizer):
                 update = left @ g @ right.mT
 
             else:
+                print("kernel")
                 matrix_eps = group.get("matrix_eps", 1e-6)
                 iterations = group.get("sci_iterations", 60)
                 tolerance = group.get("sci_tolerance", 1e-5)
