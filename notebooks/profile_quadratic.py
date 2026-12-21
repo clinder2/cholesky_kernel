@@ -50,7 +50,7 @@ def make_optimizer(variant, parameter):
         **defaults,
         "custom_sci_kernel": variant == "scishampoo_custom",
         "sci_iterations": 60,
-        "sci_tolerance": 10,
+        "sci_tolerance": 1000,
     })
 
 

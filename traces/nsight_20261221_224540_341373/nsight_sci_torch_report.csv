@@ -1,0 +1,21 @@
+﻿ID,Estimated Speedup [%],Function Name,Demangled Name,Duration [us],Runtime Improvement [us],Compute Throughput [%],Memory Throughput [%],# Registers [register/thread],Grid Size,Block Size [block],Result Type
+0,97.50,index_elementwise_kernel,..index_elementwise_kernel..,8.90,8.67,0.09,2.31,40,"    1,    1,    1","  128,    1,    1",Kernel
+1,97.50,index_elementwise_kernel,..index_elementwise_kernel..,9.15,8.92,0.09,2.38,40,"    1,    1,    1","  128,    1,    1",Kernel
+2,90.00,gemmSN_TN_kernel,..cublasGemvTensorStridedBatched..,7.26,6.54,1.63,1.63,87,"    2,    2,    1","  128,    1,    1",Kernel
+3,97.50,vectorized_elementwise_kernel,..lerp_scalar_kernel..,4.45,4.34,0.18,1.20,34,"    1,    1,    1","  128,    1,    1",Kernel
+4,97.50,index_elementwise_kernel,..index_elementwise_kernel..,9.18,8.95,0.09,2.27,40,"    1,    1,    1","  128,    1,    1",Kernel
+5,97.50,volta_sgemm_32x32_sliced1x4_nt,volta_sgemm_32x32_sliced1x4_nt,11.30,11.01,0.47,1.03,86,"    1,    1,    1","  128,    1,    1",Kernel
+6,97.50,vectorized_elementwise_kernel,..lerp_scalar_kernel..,4.48,4.37,0.18,1.19,34,"    1,    1,    1","  128,    1,    1",Kernel
+7,97.50,vectorized_elementwise_kernel,..vectorized_elementwise_kernel..,3.52,3.43,0.06,0.99,16,"    1,    1,    1","  128,    1,    1",Kernel
+8,97.50,elementwise_kernel,..gpu_kernel_impl_nocast..,3.97,3.87,0.03,1.73,16,"    1,    1,    1","  128,    1,    1",Kernel
+9,97.50,vectorized_elementwise_kernel,..AUnaryFunctor..binary_internal..,4.22,4.12,0.11,0.96,27,"    1,    1,    1","  128,    1,    1",Kernel
+10,97.50,vectorized_elementwise_kernel,..vectorized_elementwise_kernel..,4.29,4.18,0.17,1.08,40,"    1,    1,    1","  128,    1,    1",Kernel
+11,97.50,vectorized_elementwise_kernel,..vectorized_elementwise_kernel..,3.46,3.37,0.06,1.04,16,"    1,    1,    1","  128,    1,    1",Kernel
+12,97.50,elementwise_kernel,..gpu_kernel_impl_nocast..,3.94,3.84,0.03,1.72,16,"    1,    1,    1","  128,    1,    1",Kernel
+13,97.50,vectorized_elementwise_kernel,..AUnaryFunctor..binary_internal..,4.19,4.09,0.11,0.99,27,"    1,    1,    1","  128,    1,    1",Kernel
+14,97.50,vectorized_elementwise_kernel,..vectorized_elementwise_kernel..,4.26,4.15,0.17,1.05,40,"    1,    1,    1","  128,    1,    1",Kernel
+15,97.50,reduce_kernel,..reduce_kernel..NormTwoOps..,10.21,9.95,0.04,2.09,32,"    1,    1,    1","   64,    1,    1",Kernel
+16,97.50,vectorized_elementwise_kernel,..compare_scalar_kernel..,4.42,4.31,0.13,1.35,29,"    1,    1,    1","  128,    1,    1",Kernel
+17,97.50,vectorized_elementwise_kernel,..vectorized_elementwise_kernel..,3.42,3.34,0.04,1.00,16,"    1,    1,    1","  128,    1,    1",Kernel
+18,97.50,vectorized_elementwise_kernel,..AUnaryFunctor..binary_internal..,4,3.90,0.10,0.98,27,"    1,    1,    1","  128,    1,    1",Kernel
+19,97.50,vectorized_elementwise_kernel,..where_kernel_impl..,4.32,4.21,0.21,1.11,40,"    1,    1,    1","  128,    1,    1",Kernel
