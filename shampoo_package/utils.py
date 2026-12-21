@@ -1,6 +1,6 @@
 import torch
 
-def SqrtmNewtonSchulz(A, num_iters=10):
+def SqrtmNewtonSchulz(A, num_iters=10, tolerance=None):
     """
     Computes the matrix square root of a positive semi-definite matrix using
     the Newton-Schulz iterative method in PyTorch.
@@ -39,10 +39,27 @@ def SqrtmNewtonSchulz(A, num_iters=10):
     Z = I.clone()
     
     # Perform Newton-Schulz iterations
+    converged = torch.zeros(batch_dims, dtype=torch.bool, device=A.device)
     for _ in range(num_iters):
         T = 0.5 * (3.0 * I - Z@Y)
-        Y = Y@T
-        Z = T@Z
+        next_Y = Y@T
+        next_Z = T@Z
+        if tolerance is not None:
+            Y = torch.where(converged[..., None, None], Y, next_Y)
+            Z = torch.where(converged[..., None, None], Z, next_Z)
+        else:
+            Y, Z = next_Y, next_Z
+        if tolerance is not None:
+            root_error = torch.linalg.matrix_norm(Y @ Y - A / norm_A, dim=(-2, -1))
+            root_norm = torch.linalg.matrix_norm(A / norm_A, dim=(-2, -1))
+            inverse_error = torch.linalg.matrix_norm(Z @ Y - I, dim=(-2, -1)) / n**0.5
+            converged = (torch.isfinite(root_error) & torch.isfinite(inverse_error)
+                         & (root_error <= tolerance * root_norm)
+                         & (inverse_error <= tolerance))
+            if torch.all(converged):
+                break
+    if tolerance is not None and not torch.all(converged):
+        raise RuntimeError("Newton--Schulz square root did not converge.")
     
     # Apply the final scaling to get the actual square root
     return Y * torch.sqrt(norm_A)
@@ -68,24 +85,24 @@ def PowerIter(mat_g, error_tolerance=1e-6, num_iters=100):
     eigen values, eigen vectors, num_iters
   """
   if mat_g.ndim == 2:
-    v = torch.rand(mat_g.shape[1], device=mat_g.device) * 2 - 1
-    singular_val = torch.tensor(0.0, device=mat_g.device)
-    error = torch.tensor(1.0, device=mat_g.device)
+    v = torch.rand(mat_g.shape[1], device=mat_g.device, dtype=mat_g.dtype) * 2 - 1
+    singular_val = torch.tensor(0.0, device=mat_g.device, dtype=mat_g.dtype)
+    error = torch.tensor(1.0, device=mat_g.device, dtype=mat_g.dtype)
     iters = 0
     while error > error_tolerance and iters < num_iters:
-      v = v / torch.norm(v)
+      v = v / torch.norm(v).clamp_min(1e-12)
       mat_v = torch.mv(mat_g, v)
       s_v = torch.dot(v, mat_v)
       error = torch.abs(s_v - singular_val)
       v = mat_v
       singular_val = s_v
       iters += 1
-    return singular_val, v / torch.norm(v), iters
+    return singular_val, v / torch.norm(v).clamp_min(1e-12), iters
 
   batch_size, n, _ = mat_g.shape
-  v = torch.rand(batch_size, n, device=mat_g.device) * 2 - 1
-  singular_val = torch.zeros(batch_size, device=mat_g.device)
-  error = torch.tensor(1.0, device=mat_g.device)
+  v = torch.rand(batch_size, n, device=mat_g.device, dtype=mat_g.dtype) * 2 - 1
+  singular_val = torch.zeros(batch_size, device=mat_g.device, dtype=mat_g.dtype)
+  error = torch.tensor(1.0, device=mat_g.device, dtype=mat_g.dtype)
   iters = 0
   #print(v.shape, "v", singular_val.shape, "singular_val")
   while error > error_tolerance and iters < num_iters:
@@ -134,63 +151,53 @@ def MatPower(mat_m, p):
 def ComputePower(mat_g, p,
                  iter_count=100,
                  error_tolerance=1e-6,
-                 ridge_epsilon=1e-6):
-  """A method to compute G^{-1/p} using a coupled Newton iteration.
+                 ridge_epsilon=1e-6, relative_epsilon=True):
+  """Compute a damped inverse p-th root using coupled Newton--Schur iteration.
 
-  See for example equation 3.2 on page 9 of:
-  A Schur-Newton Method for the Matrix p-th Root and its Inverse
-  by Chun-Hua Guo and Nicholas J. Higham
-  SIAM Journal on Matrix Analysis and Applications,
-  2006, Vol. 28, No. 3 : pp. 788-804
-  https://pdfs.semanticscholar.org/0abe/7f77433cf5908bfe2b79aa91af881da83858.pdf
-
-  Args:
-    mat_g: A square positive semidefinite matrix
-    p: a positive integer
-    iter_count: Stop iterating after this many rounds.
-    error_tolerance: Threshold for stopping iteration
-    ridge_epsilon: We add this times I to G, to make is positive definite.
-                   For scaling, we multiply it by the largest eigenvalue of G.
-  Returns:
-    (mat_g + rI)^{-1/p} (r = ridge_epsilon * max_eigenvalue of mat_g).
+  p is a positive integer degree, not the resulting exponent. By default the
+  ridge is relative to each matrix's estimated largest eigenvalue, with an
+  absolute ridge for zero matrices. Set relative_epsilon=False for an absolute
+  diagonal ridge. Inputs may be square matrices or batches of square matrices.
   """
-  #print("ComputePower: ", p)
-  shape = list(mat_g.shape)
-  if len(shape) == 1:
-    return torch.pow(mat_g + ridge_epsilon, -1/p)
-  identity = torch.eye(shape[0],device=mat_g.device)
-  if shape[0] == 1:
-    return identity
-  alpha = -1.0/p
-  max_ev, _, _ = PowerIter(mat_g, num_iters=50)
-  ridge_epsilon *= max_ev
-  mat_g += ridge_epsilon * identity
-  z = (1 + p) / (2 * torch.norm(mat_g))
-  # The best value for z is
-  # (1 + p) * (c_max^{1/p} - c_min^{1/p}) /
-  #            (c_max^{1+1/p} - c_min^{1+1/p})
-  # where c_max and c_min are the largest and smallest singular values of
-  # mat_g.
-  # The above estimate assumes that c_max > c_min * 2^p
-  # Can replace above line by the one below, but it is less accurate,
-  # hence needs more iterations to converge.
-  # z = (1 + p) / tf.trace(mat_g)
-  # If we want the method to always converge, use z = 1 / norm(mat_g)
-  # or z = 1 / tf.trace(mat_g), but these can result in many
-  # extra iterations.
-
-  mat_root = identity * torch.pow(z, 1.0/p)
-  mat_m = mat_g * z
-  error = torch.max(torch.abs(mat_m - identity))
-  count = 0
-  while error > error_tolerance and count < iter_count:
-    tmp_mat_m = (1 - alpha) * identity + alpha * mat_m
-    new_mat_root = torch.matmul(mat_root, tmp_mat_m)
-    mat_m = torch.matmul(MatPower(tmp_mat_m, p), mat_m)
-    new_error = torch.max(torch.abs(mat_m - identity))
-    if new_error > error * 1.2:
+  if mat_g.ndim < 2 or mat_g.shape[-1] != mat_g.shape[-2] or mat_g.shape[-1] == 0:
+    raise ValueError("Expected nonempty square matrices.")
+  if not isinstance(p, (int, float)) or not float(p).is_integer() or p <= 0:
+    raise ValueError("p must be a positive integer degree.")
+  if iter_count < 1 or error_tolerance <= 0 or ridge_epsilon <= 0:
+    raise ValueError("Iteration count, error tolerance and ridge epsilon must be positive.")
+  if not torch.isfinite(mat_g).all():
+    raise ValueError("Input matrices must be finite.")
+  p = int(p)
+  n = mat_g.shape[-1]
+  identity = torch.eye(n, dtype=mat_g.dtype, device=mat_g.device)
+  matrices = mat_g.reshape(-1, n, n)
+  if matrices.shape[0] == 0:
+    raise ValueError("The matrix batch must not be empty.")
+  if relative_epsilon:
+    max_ev, _, _ = PowerIter(matrices, num_iters=50)
+    ridge = ridge_epsilon * torch.where(max_ev > 0, max_ev, torch.ones_like(max_ev))
+    ridge = ridge[:, None, None]
+  else:
+    ridge = ridge_epsilon
+  damped = matrices + ridge * identity
+  scale = (1 + p) / (2 * torch.linalg.matrix_norm(damped, ord="fro", dim=(-2, -1), keepdim=True))
+  mat_root = identity * scale.pow(1.0 / p)
+  mat_m = damped * scale
+  error = torch.amax(torch.abs(mat_m - identity), dim=(-2, -1))
+  alpha = -1.0 / p
+  for _ in range(iter_count):
+    if torch.all(error <= error_tolerance):
       break
-    mat_root = new_mat_root
-    error = new_error
-    count += 1
-  return mat_root
+    active = error > error_tolerance
+    correction = (1 - alpha) * identity + alpha * mat_m
+    next_root = mat_root @ correction
+    next_m = MatPower(correction, p) @ mat_m
+    next_error = torch.amax(torch.abs(next_m - identity), dim=(-2, -1))
+    if not torch.isfinite(next_error).all() or torch.any(active & (next_error > error * 1.2)):
+      raise RuntimeError("Newton--Schur inverse-root iteration diverged.")
+    mat_root = torch.where(active[:, None, None], next_root, mat_root)
+    mat_m = torch.where(active[:, None, None], next_m, mat_m)
+    error = torch.where(active, next_error, error)
+  if not torch.all(error <= error_tolerance):
+    raise RuntimeError("Newton--Schur inverse-root iteration did not converge.")
+  return mat_root.reshape(mat_g.shape)

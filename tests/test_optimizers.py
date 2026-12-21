@@ -5,7 +5,7 @@ import torch
 
 from shampoo_package.SCIShampoo import SCIShampoo
 from shampoo_package.Shampoo import Shampoo
-from shampoo_package.utils import ComputePower, SqrtmNewtonSchulz, SymmetricMatrixPower
+from shampoo_package.utils import ComputePower, SqrtmNewtonSchulz
 
 
 DTYPE = torch.float64
@@ -35,17 +35,41 @@ class MatrixPowerTests(unittest.TestCase):
     def test_matrix_power_single_and_batch(self):
         matrix = torch.tensor([[4.0, -1.0], [-1.0, 2.0]], dtype=DTYPE)
         expected = spectral_power(matrix + 0.01 * torch.eye(2, dtype=DTYPE), -0.25)
-        torch.testing.assert_close(ComputePower(matrix, 4, ridge_epsilon=0.01), expected)
+        torch.testing.assert_close(
+            ComputePower(matrix, 4, ridge_epsilon=0.01, relative_epsilon=False),
+            expected, rtol=1e-5, atol=1e-7
+        )
         batch = torch.stack([matrix, matrix * 2])
-        result = ComputePower(batch, 4, ridge_epsilon=0.01)
+        result = ComputePower(batch, 4, ridge_epsilon=0.01, relative_epsilon=False)
         for i in range(2):
             expected = spectral_power(batch[i] + 0.01 * torch.eye(2, dtype=DTYPE), -0.25)
-            torch.testing.assert_close(result[i], expected)
+            torch.testing.assert_close(result[i], expected, rtol=1e-5, atol=1e-7)
+
+    def test_inverse_power_diagonal_zero_and_relative_damping(self):
+        matrices = torch.stack([
+            torch.diag(torch.tensor([4.0, 1.0], dtype=DTYPE)),
+            torch.zeros((2, 2), dtype=DTYPE),
+        ])
+        result = ComputePower(matrices, 4, ridge_epsilon=0.01)
+        expected = torch.diag(torch.tensor([4.04, 1.04], dtype=DTYPE).pow(-0.25))
+        torch.testing.assert_close(result[0], expected, rtol=1e-5, atol=1e-7)
+        torch.testing.assert_close(result[1], torch.eye(2, dtype=DTYPE) * 0.01**-0.25,
+                                   rtol=1e-5, atol=1e-7)
+        torch.testing.assert_close(matrices[1], torch.zeros_like(matrices[1]))
+        scalar = ComputePower(torch.tensor([[4.0]], dtype=DTYPE), 4, ridge_epsilon=0.01,
+                              relative_epsilon=False)
+        torch.testing.assert_close(scalar, torch.tensor([[4.01**-0.25]], dtype=DTYPE),
+                                   rtol=1e-5, atol=1e-7)
+        with self.assertRaises(ValueError):
+            ComputePower(matrices, 0.5)
+        with self.assertRaisesRegex(RuntimeError, "did not converge"):
+            ComputePower(matrices, 4, iter_count=1, relative_epsilon=False)
 
     def test_sqrt_and_rank_deficient_input(self):
         matrix = torch.tensor([[1.0, 2.0], [2.0, 4.0]], dtype=DTYPE)
-        root = SymmetricMatrixPower(matrix, 0.5, 1e-4)
-        torch.testing.assert_close(root @ root, matrix + 1e-4 * torch.eye(2, dtype=DTYPE))
+        damped = matrix + 1e-4 * torch.eye(2, dtype=DTYPE)
+        root = SqrtmNewtonSchulz(damped, num_iters=60)
+        torch.testing.assert_close(root @ root, damped, rtol=1e-5, atol=1e-8)
         well_conditioned = matrix + torch.eye(2, dtype=DTYPE)
         root = SqrtmNewtonSchulz(well_conditioned)
         torch.testing.assert_close(root @ root, well_conditioned, rtol=1e-5, atol=1e-8)
@@ -64,7 +88,7 @@ class OptimizerTests(unittest.TestCase):
                 expected = torch.ones_like(p) - DEFAULTS["lr"] * reference_update(
                     gradient, cls, DEFAULTS["matrix_eps"]
                 )
-                torch.testing.assert_close(p, expected)
+                torch.testing.assert_close(p, expected, rtol=1e-5, atol=1e-6)
                 torch.testing.assert_close(inactive, torch.ones_like(inactive))
                 state = optimizer.state[p]
                 torch.testing.assert_close(state["L"][0], gradient @ gradient.mT)

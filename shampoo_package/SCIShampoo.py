@@ -5,15 +5,16 @@ from pathlib import Path
 
 if __package__:
     from .Grafting import AdagradGraft
+    from .utils import SqrtmNewtonSchulz
 else:
     from Grafting import AdagradGraft
+    from utils import SqrtmNewtonSchulz
 
 
 @lru_cache(maxsize=1)
 def _load_sci_extension():
     from torch.utils.cpp_extension import load_inline
 
-    print("hello")
     csrc = Path(__file__).resolve().parent.parent / "csrc"
     return load_inline(
         name="sci_shampoo_cuda",
@@ -32,8 +33,7 @@ def _load_sci_extension():
 class SCIShampoo(Optimizer):
     def __init__(self, params, defaults):
         super().__init__(params, defaults)
-        if "custom_sci_kernel" in defaults:
-            self.kernel = defaults["custom_sci_kernel"]
+        self.kernel = defaults.get("custom_sci_kernel", False)
 
         for group in self.param_groups:
             params = group["params"]
@@ -69,8 +69,8 @@ class SCIShampoo(Optimizer):
                 continue
             if any(params[i].grad.is_sparse for i in active):
                 raise ValueError("Sparse gradients are not supported.")
-            if params[0].device.type != "cuda" or params[0].dtype != torch.float32:
-                raise ValueError("SCIShampoo requires CUDA float32 parameters.")
+            if self.kernel and (params[0].device.type != "cuda" or params[0].dtype != torch.float32):
+                raise ValueError("Custom SCIShampoo requires CUDA float32 parameters.")
 
             state = self.state[params[0]]
             L, R = state["L"], state["R"]
@@ -86,24 +86,39 @@ class SCIShampoo(Optimizer):
             next_L = torch.lerp(L[indices], g @ g.mT, 1 - beta)
             next_R = torch.lerp(R[indices], g.mT @ g, 1 - beta)
 
+            matrix_eps = group.get("matrix_eps", 1e-6)
             if not self.kernel:
-                print("no kernel")
-                matrix_eps = group.get("matrix_eps", 1e-6)
-                left = ComputePower(L[indices], 0.5, ridge_epsilon=matrix_eps)
-                right = ComputePower(R[indices], 0.5, ridge_epsilon=matrix_eps)
+                if matrix_eps <= 0:
+                    raise ValueError("matrix_eps must be positive.")
+                iterations = group.get("sci_iterations", 60)
+                tolerance = group.get("sci_tolerance", 1e-5)
+                if iterations < 1 or tolerance <= 0:
+                    raise ValueError("sci_iterations and sci_tolerance must be positive.")
+                left_input = next_L + matrix_eps * torch.eye(
+                    next_L.shape[-1], dtype=next_L.dtype, device=next_L.device
+                )
+                right_input = next_R + matrix_eps * torch.eye(
+                    next_R.shape[-1], dtype=next_R.dtype, device=next_R.device
+                )
+                left = SqrtmNewtonSchulz(left_input, num_iters=iterations, tolerance=tolerance)
+                right = SqrtmNewtonSchulz(right_input, num_iters=iterations, tolerance=tolerance)
+                for root, matrix in ((left, left_input), (right, right_input)):
+                    residual = torch.linalg.matrix_norm(root @ root - matrix, dim=(-2, -1))
+                    norm = torch.linalg.matrix_norm(matrix, dim=(-2, -1))
+                    if not torch.isfinite(root).all() or torch.any(residual > tolerance * norm):
+                        raise RuntimeError("Newton--Schulz square root did not converge.")
+                left = (left + left.mT) * 0.5
+                right = (right + right.mT) * 0.5
                 left = torch.linalg.inv(torch.linalg.cholesky(left))
                 right = torch.linalg.inv(torch.linalg.cholesky(right))
-                update = left @ g @ right.mT
 
             else:
-                print("kernel")
-                matrix_eps = group.get("matrix_eps", 1e-6)
                 iterations = group.get("sci_iterations", 60)
                 tolerance = group.get("sci_tolerance", 1e-5)
                 extension = _load_sci_extension()
                 left = extension.LaunchSCI(next_L.contiguous(), iterations, matrix_eps, tolerance)
                 right = extension.LaunchSCI(next_R.contiguous(), iterations, matrix_eps, tolerance)
-                update = left @ g @ right.mT
+            update = left @ g @ right.mT
 
             L[indices] = next_L
             R[indices] = next_R

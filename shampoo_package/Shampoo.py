@@ -59,17 +59,21 @@ class Shampoo(Optimizer):
             beta = group["beta"]
 
             # Update statistics only for parameters that have gradients.
-            L[indices] = torch.lerp(L[indices], g @ g.mT, 1 - beta)
-            R[indices] = torch.lerp(R[indices], g.mT @ g, 1 - beta)
+            next_L = torch.lerp(L[indices], g @ g.mT, 1 - beta)
+            next_R = torch.lerp(R[indices], g.mT @ g, 1 - beta)
 
             power = group["power"]
             # Accept either the inverse-root degree (4) or the exponent (-0.25).
             degree = -1.0 / power if power < 0 else power
             matrix_eps = group.get("matrix_eps", 1e-6)
-            left = ComputePower(L[indices], degree, ridge_epsilon=matrix_eps)
-            right = ComputePower(R[indices], degree, ridge_epsilon=matrix_eps)
+            if degree <= 0:
+                raise ValueError("power must be nonzero.")
+            left = ComputePower(next_L, degree, ridge_epsilon=matrix_eps, relative_epsilon=False)
+            right = ComputePower(next_R, degree, ridge_epsilon=matrix_eps, relative_epsilon=False)
             update = left @ g @ right.mT
 
+            L[indices] = next_L
+            R[indices] = next_R
             graft = AdagradGraft(None, grads, statistics=state["graft_statistics"])
             graft.add_statistics(grads)
             graft_grad = graft.precondition_gradient(grads)[indices]

@@ -32,7 +32,7 @@ class SCILoaderTests(unittest.TestCase):
     def test_cpu_error_before_build_or_state_update(self):
         p = torch.nn.Parameter(torch.ones(2, 2))
         p.grad = torch.ones_like(p)
-        opt = SCIShampoo([p], {"lr": 0.1, "beta": 0.9})
+        opt = SCIShampoo([p], {"lr": 0.1, "beta": 0.9, "custom_sci_kernel": True})
         with mock.patch("shampoo_package.SCIShampoo._load_sci_extension") as load:
             with self.assertRaisesRegex(ValueError, "CUDA float32"):
                 opt.step()

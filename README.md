@@ -23,16 +23,35 @@ parameters need a different optimizer. `beta` controls exponential averaging
 of the two gradient covariance matrices. `matrix_eps` is an absolute diagonal
 damping value, applied before matrix powers. `Shampoo` also requires `power`:
 use `4` (inverse fourth-root degree) or `-0.25` (equivalent exponent).
+Shampoo converts the exponent to its positive degree before passing it to the
+iterative `ComputePower`, which computes the inverse p-th root. Direct calls to
+`ComputePower` use an estimated-eigenvalue-relative ridge by default; Shampoo
+uses the absolute `matrix_eps` ridge instead. SCIShampoo's default path uses
+Newton--Schulz for the positive square root, then Cholesky and inverse.
 Both optimizers graft the resulting direction to an Adagrad update norm.
 SCIShampoo takes the symmetric square root, then the lower Cholesky factor,
 then its inverse; this generally differs from a symmetric inverse fourth root.
-SCIShampoo requires CUDA float32 parameters. On the first active step it uses
-`torch.utils.cpp_extension.load_inline` to build the CUDA extension, requiring a
+SCIShampoo uses the PyTorch implementation by default; set
+`custom_sci_kernel=True` to use the CUDA float32 implementation. On its first
+active step the custom implementation uses `torch.utils.cpp_extension.load_inline`
+to build the CUDA extension, requiring a
 CUDA-enabled PyTorch installation, CUDA toolkit (nvcc), a compatible host C++
 compiler, and Ninja. Subsequent calls reuse the extension. The wrapper checks
 the kernel's per-matrix status on the host, synchronizing the current stream;
 failed convergence raises an error rather than applying invalid updates.
 `sci_iterations` and `sci_tolerance` control Newton-Schulz convergence checks.
+
+The final cell of `notebooks/profiling.ipynb` runs three separate Nsight Systems
+profiles of the quadratic workload in `notebooks/profile_quadratic.py`: Shampoo,
+SCIShampoo with PyTorch, and SCIShampoo with the custom CUDA kernel. Each uses
+the same seed, initialization, and 1,000-step schedule: 10% linear warmup, a
+constant rate through 80%, then cosine decay. A separate five-step prewarm
+occurs before capture and the optimizer state is reset. It requires a Colab GPU,
+Nsight Systems (`nsys`), a mounted Google Drive, and the CUDA extension build
+prerequisites. Reports are recorded locally and copied to a timestamped
+`MyDrive/cholesky_kernel/traces/nsight_*` directory as `.nsys-rep` files.
+Open them in the Nsight Systems desktop UI. The custom wrapper synchronizes to
+check errors, so its synchronization overhead is included in its profile.
 
 Run the SCI extension tests from the repository root (CUDA tests are skipped
 without a CUDA GPU):
