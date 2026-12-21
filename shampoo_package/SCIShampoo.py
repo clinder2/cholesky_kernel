@@ -32,6 +32,8 @@ def _load_sci_extension():
 class SCIShampoo(Optimizer):
     def __init__(self, params, defaults):
         super().__init__(params, defaults)
+        if "custom_sci_kernel" in defaults:
+            self.kernel = defaults["custom_sci_kernel"]
 
         for group in self.param_groups:
             params = group["params"]
@@ -84,13 +86,22 @@ class SCIShampoo(Optimizer):
             next_L = torch.lerp(L[indices], g @ g.mT, 1 - beta)
             next_R = torch.lerp(R[indices], g.mT @ g, 1 - beta)
 
-            matrix_eps = group.get("matrix_eps", 1e-6)
-            iterations = group.get("sci_iterations", 60)
-            tolerance = group.get("sci_tolerance", 1e-5)
-            extension = _load_sci_extension()
-            left = extension.LaunchSCI(next_L.contiguous(), iterations, matrix_eps, tolerance)
-            right = extension.LaunchSCI(next_R.contiguous(), iterations, matrix_eps, tolerance)
-            update = left @ g @ right.mT
+            if not self.kernel:
+                matrix_eps = group.get("matrix_eps", 1e-6)
+                left = ComputePower(L[indices], 0.5, ridge_epsilon=matrix_eps)
+                right = ComputePower(R[indices], 0.5, ridge_epsilon=matrix_eps)
+                left = torch.linalg.inv(torch.linalg.cholesky(left))
+                right = torch.linalg.inv(torch.linalg.cholesky(right))
+                update = left @ g @ right.mT
+
+            else:
+                matrix_eps = group.get("matrix_eps", 1e-6)
+                iterations = group.get("sci_iterations", 60)
+                tolerance = group.get("sci_tolerance", 1e-5)
+                extension = _load_sci_extension()
+                left = extension.LaunchSCI(next_L.contiguous(), iterations, matrix_eps, tolerance)
+                right = extension.LaunchSCI(next_R.contiguous(), iterations, matrix_eps, tolerance)
+                update = left @ g @ right.mT
 
             L[indices] = next_L
             R[indices] = next_R

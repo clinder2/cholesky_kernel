@@ -9,6 +9,7 @@ dependencies = [
     "matplotlib>=3.7",
     "scipy>=1.10",
     "sympy>=1.12",
+    "ninja",
 ]
 
 [tool.uv]
