@@ -41,7 +41,7 @@ class QuadraticModel(nn.Module):
 
 
 def make_optimizer(variant, parameter):
-    defaults = {"lr": 0.1, "beta": 0.1, "matrix_eps": 0.1}
+    defaults = {"lr": 0.1, "beta": 0.1, "matrix_eps": 10}
     if variant == "shampoo":
         return Shampoo([parameter], {**defaults, "power": 4})
     if variant not in VARIANTS:
