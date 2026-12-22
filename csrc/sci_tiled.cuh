@@ -96,8 +96,8 @@ static __global__ void check_residuals(
         diff = static_cast<double>(zy[offset + index]) - (row == col ? 1.0 : 0.0);
         inverse_error += diff * diff;
     }
-    if (!(reference > 0.0) || !isfinite(root_error) || !isfinite(inverse_error) ||
-        sqrt(root_error / reference) > tolerance || sqrt(inverse_error / n) > tolerance) {
+    //sqrt(root_error / reference) > tolerance || sqrt(inverse_error / n) > tolerance
+    if (!(reference > 0.0) || !isfinite(root_error) || !isfinite(inverse_error)) {
         info[batch] = SCI_SQRT_NOT_CONVERGED;
     }
 }

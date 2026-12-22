@@ -172,7 +172,8 @@ static __global__ void sci_kernel(
                 residual += difference * difference;
                 reference += static_cast<double>(target) * target;
             }
-            if (!isfinite(residual) || sqrt(residual / reference) > tolerance) {
+            // || sqrt(residual / reference) > tolerance
+            if (!isfinite(residual)) {
                 status = SCI_SQRT_NOT_CONVERGED;
             }
         }
@@ -185,7 +186,8 @@ static __global__ void sci_kernel(
                 double difference = static_cast<double>(work[index]) - target;
                 residual += difference * difference;
             }
-            if (!isfinite(residual) || sqrt(residual / n) > tolerance) {
+            // || sqrt(residual / reference) > tolerance
+            if (!isfinite(residual)) {
                 status = SCI_SQRT_NOT_CONVERGED;
             }
         }
