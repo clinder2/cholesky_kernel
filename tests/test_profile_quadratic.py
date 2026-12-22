@@ -1,14 +1,33 @@
+import ast
+import json
 import math
 import unittest
+from pathlib import Path
 
 import torch
 
-from notebooks.profile_quadratic import QuadraticModel, get_lr, make_optimizer
+from notebooks.profile_quadratic import VARIANTS, QuadraticModel, get_lr, make_optimizer
 from shampoo_package.SCIShampoo import SCIShampoo
 from shampoo_package.Shampoo import Shampoo
 
 
 class QuadraticProfilingTests(unittest.TestCase):
+    def test_notebook_variants_are_complete_worker_choices(self):
+        path = Path(__file__).resolve().parents[1] / "notebooks" / "profiling.ipynb"
+        notebook = json.loads(path.read_text())
+        cell = ast.parse("".join(notebook["cells"][-1]["source"]))
+        assignments = [
+            node for node in cell.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "variants"
+                    for target in node.targets)
+        ]
+        self.assertEqual(len(assignments), 1)
+        variants = ast.literal_eval(assignments[0].value)
+        self.assertIsInstance(variants, tuple)
+        self.assertTrue(variants)
+        self.assertTrue(all(variant in VARIANTS for variant in variants))
+
     def test_schedule_boundaries_and_monotonicity(self):
         values = [get_lr(i, 1000) for i in range(1000)]
         self.assertAlmostEqual(values[0], 0.001)
