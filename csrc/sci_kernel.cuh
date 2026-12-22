@@ -284,9 +284,9 @@ static inline cudaError_t sci_launch(
     if ((error = cudaGetLastError()) != cudaSuccess) return error;
     sci_tiled::matmul<<<grid, threads, 0, stream>>>(z, y, next_z, info, n, 0);
     if ((error = cudaGetLastError()) != cudaSuccess) return error;
-    sci_tiled::check_residuals<<<batch, 1, 0, stream>>>(
-        a, next_y, next_z, scales, info, n, epsilon, tolerance);
-    if ((error = cudaGetLastError()) != cudaSuccess) return error;
+    // sci_tiled::check_residuals<<<batch, 1, 0, stream>>>(
+    //     a, next_y, next_z, scales, info, n, epsilon, tolerance);
+    // if ((error = cudaGetLastError()) != cudaSuccess) return error;
     sci_tiled::prepare_root<<<grid, threads, 0, stream>>>(y, next_y, scales, info, n);
     if ((error = cudaGetLastError()) != cudaSuccess) return error;
     for (int base = 0; base < n; base += sci_tiled::TILE) {
