@@ -12,10 +12,13 @@ from shampoo_package.WhiteningShampoo import WhiteningShampoo
 
 
 VARIANTS = ("shampoo", "scishampoo_torch", "scishampoo_custom", "whitening")
+LR_SCHEDULE = "constant"
 
 
-def get_lr(iteration, total_iters, peak_lr=0.1, min_lr=0.001):
+def get_lr(iteration, total_iters, curr_lr, peak_lr=0.1, min_lr=0.001):
     """Linear warmup for 10%, constant to 80%, then cosine decay."""
+    if LR_SCHEDULE == "constant":
+        return curr_lr
     if total_iters < 10 or not 0 <= iteration < total_iters:
         raise ValueError("Expected total_iters >= 10 and 0 <= iteration < total_iters.")
     if not 0 <= min_lr <= peak_lr:
@@ -41,8 +44,7 @@ class QuadraticModel(nn.Module):
         return 0.5 * residual.square().sum()
 
 
-def make_optimizer(variant, parameter):
-    defaults = {"lr": 0.1, "beta": 0.1, "matrix_eps": 10}
+def make_optimizer(variant, parameter, defaults={"lr": 0.1, "beta": 0.1, "matrix_eps": 10}):
     if variant == "shampoo":
         return Shampoo([parameter], {**defaults, "power": 4})
     if variant == "whitening":
@@ -59,7 +61,7 @@ def make_optimizer(variant, parameter):
 
 def step(model, optimizer, iteration, total_iters):
     for group in optimizer.param_groups:
-        group["lr"] = get_lr(iteration, total_iters)
+        group["lr"] = get_lr(iteration, total_iters, group['lr'])
     optimizer.zero_grad(set_to_none=True)
     loss = model()
     loss.backward()
@@ -77,6 +79,10 @@ def main():
     parser.add_argument("--iterations", type=int, default=1000)
     parser.add_argument("--size", type=int, default=16)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--lr", type=float, default=.1)
+    parser.add_argument("--beta", type=float, default=.85)
+    parser.add_argument("--matrix_eps", type=float, default=10)
+    parser.add_argument("--lr_schedule", type=str, default="WCD")
     args = parser.parse_args()
     if args.iterations < 10 or args.size < 1:
         parser.error("--iterations must be >= 10 and --size must be positive")
@@ -87,17 +93,19 @@ def main():
     device = torch.device("cuda")
     a = 0.5 * torch.rand(args.size, args.size, device=device) / math.sqrt(args.size)
     initial_weight = torch.rand(args.size, args.size, device=device)
+    defaults = {'lr': args.lr, 'beta': args.beta, 'matrix_eps': args.matrix_eps}
+    LR_SCHEDULE = args.lr_schedule
 
     # Warm up CUDA and compile the extension outside the capture, then reset
     # the model and optimizer so all profiles start from the same state.
     warmup_model = QuadraticModel(a, initial_weight)
-    warmup_optimizer = make_optimizer(args.variant, warmup_model.weight)
+    warmup_optimizer = make_optimizer(args.variant, warmup_model.weight, defaults)
     for i in range(5):
         step(warmup_model, warmup_optimizer, i, args.iterations)
     torch.cuda.synchronize()
     del warmup_model, warmup_optimizer
     model = QuadraticModel(a, initial_weight)
-    optimizer = make_optimizer(args.variant, model.weight)
+    optimizer = make_optimizer(args.variant, model.weight, defaults)
 
     torch.cuda.check_error(torch.cuda.cudart().cudaProfilerStart())
     try:
