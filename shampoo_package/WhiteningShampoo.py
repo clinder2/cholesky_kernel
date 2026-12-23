@@ -14,9 +14,8 @@ from Grafting import AdagradGraft
 ref: https://en.wikipedia.org/wiki/Whitening_transformation, https://arxiv.org/pdf/2509.22938, https://arxiv.org/pdf/1512.00809
 """
 class WhiteningShampoo(Optimizer):
-    def __init__(self, groups, lr, debug=False, beta2=.85, **kwargs):
-        data=dict(lr=lr)
-        super().__init__(groups, data)
+    def __init__(self, groups, defaults):
+        super().__init__(groups, defaults)
         self.device=groups[0].device
         self.state={} #paramteter state dictionary
         self.cache={}
@@ -29,9 +28,7 @@ class WhiteningShampoo(Optimizer):
                 self.cache[p]={}
                 self.cache[p]['Lp']=torch.eye(p.shape[0],device=self.device)
                 self.cache[p]['Rp']=torch.eye(p.shape[1],device=self.device)
-        self.debug=debug
         self.iter=0
-        self.beta2=beta2 #for L, R exp. decay (.85)
         self.fails=0
 
     def step(self):
@@ -40,8 +37,9 @@ class WhiteningShampoo(Optimizer):
                 graft=self.state[p]['graft']
                 grad=p.grad
 
-                self.state[p]['L'].lerp_(grad@grad.T,1-self.beta2)
-                self.state[p]['R'].lerp_(grad.T@grad,1-self.beta2)
+                beta = g['beta']
+                self.state[p]['L'].lerp_(grad@grad.T,1-beta)
+                self.state[p]['R'].lerp_(grad.T@grad,1-beta)
                 L=self.state[p]['L']
                 R=self.state[p]['R']
                 #Cholesky of original Sigma

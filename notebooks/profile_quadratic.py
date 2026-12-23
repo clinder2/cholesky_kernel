@@ -8,9 +8,10 @@ from torch import nn
 
 from shampoo_package.SCIShampoo import SCIShampoo
 from shampoo_package.Shampoo import Shampoo
+from shampoo_package.WhiteningShampoo import WhiteningShampoo
 
 
-VARIANTS = ("shampoo", "scishampoo_torch", "scishampoo_custom")
+VARIANTS = ("shampoo", "scishampoo_torch", "scishampoo_custom", "whitening")
 
 
 def get_lr(iteration, total_iters, peak_lr=0.1, min_lr=0.001):
@@ -44,6 +45,8 @@ def make_optimizer(variant, parameter):
     defaults = {"lr": 0.1, "beta": 0.1, "matrix_eps": 10}
     if variant == "shampoo":
         return Shampoo([parameter], {**defaults, "power": 4})
+    if variant == "whitening":
+        return WhiteningShampoo([parameter], {**defaults})
     if variant not in VARIANTS:
         raise ValueError(f"Unknown optimizer variant: {variant}")
     return SCIShampoo([parameter], {
