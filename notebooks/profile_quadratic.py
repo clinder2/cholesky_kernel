@@ -1,4 +1,9 @@
 """Run one quadratic optimizer workload under Nsight Systems."""
+import sys
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "shampoo_package"))
 
 import argparse
 import math
@@ -11,7 +16,7 @@ from shampoo_package.Shampoo import Shampoo
 from shampoo_package.WhiteningShampoo import WhiteningShampoo
 
 
-VARIANTS = ("shampoo", "scishampoo_torch", "scishampoo_custom", "whitening")
+VARIANTS = ("shampoo", "scishampoo_torch", "scishampoo_custom", "whitening_torch", "whitening_custom")
 LR_SCHEDULE = "constant"
 
 
@@ -47,7 +52,10 @@ class QuadraticModel(nn.Module):
 def make_optimizer(variant, parameter, defaults={"lr": 0.1, "beta": 0.1, "matrix_eps": 10}):
     if variant == "shampoo":
         return Shampoo([parameter], {**defaults, "power": 4})
-    if variant == "whitening":
+    if "whitening" in variant:
+        if variant=="whitening_custom":
+            defaults['custom_whitening_kernel'] = True
+            return WhiteningShampoo([parameter], {**defaults})
         return WhiteningShampoo([parameter], {**defaults})
     if variant not in VARIANTS:
         raise ValueError(f"Unknown optimizer variant: {variant}")
@@ -70,6 +78,7 @@ def step(model, optimizer, iteration, total_iters):
         optimizer.step()
     finally:
         torch.cuda.nvtx.range_pop()
+    print(loss)
     return loss
 
 

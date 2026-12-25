@@ -114,3 +114,72 @@ nvcc -std=c++14 -O2 tests/test_sci_kernel.cu -o /tmp/test_sci_kernel
 compute-sanitizer --tool memcheck /tmp/test_sci_kernel
 compute-sanitizer --tool racecheck /tmp/test_sci_kernel
 ```
+
+## cuSolverDx whitening primitives
+
+`csrc/whitening_kernel.cuh` provides a reusable block-collective `tri_inv`
+helper and a standalone `launch_tri_inv<SM>()`. It solves `L X = I` with
+cuSolverDx 0.2 TRSM for contiguous batches of row-major 32 x 32 FP32 lower
+triangular matrices. The GPU architecture is a compile-time parameter, for
+example `800` for SM 8.0; the launcher checks it against the current GPU.
+This is a building block only, not the complete fused whitening optimizer.
+
+`WhiteningShampoo` defaults to PyTorch operations. Set
+`custom_whitening_kernel=True` in its defaults or parameter group to use the
+custom Cholesky and triangular-inverse kernels, retaining the PyTorch matrix
+multiplications and the same `epsilon` damping at all three stages. If
+`epsilon` is not supplied, `matrix_eps` is used, then 0.001. The custom path
+requires CUDA float32 parameters with both dimensions between 1 and 32. It
+pads smaller matrices to 32 using an identity block. Kernel failures raise an
+exception; status checks synchronize the current stream.
+
+The whitening extension is built lazily per GPU architecture. cuSolverDx
+requires device LTO linking, which PyTorch's `load_inline` does not expose, so
+this extension uses PyTorch's `CUDAExtension` with a device-link step instead.
+Install cuSolverDx 0.2 and its prerequisites as described below, and set:
+
+```sh
+export MATHDX_ROOT=/path/to/nvidia/mathdx/25.06
+export CUTLASS_INCLUDE_DIR=/path/to/cutlass/include
+python -m unittest discover -s tests -p test_whitening_extension.py -v
+```
+
+The builder expects `MATHDX_ROOT/include/cusolverdx.hpp`,
+`MATHDX_ROOT/lib/libcusolverdx.a`, and `CUTLASS_INCLUDE_DIR/cutlass/cutlass.h`.
+It requires Ninja, a compatible CUDA toolkit and an x86-64 Linux MathDx static
+library. GPU integration tests run when CUDA and both environment variables
+are available.
+
+The same header provides block-collective `chol` and
+`launch_chol<SM, N>()` for batched row-major FP32 positive-definite matrices
+(`N=32` by default, fixed at compile time). It reads only the lower input
+triangle and writes a lower Cholesky factor with a zero upper triangle.
+Input, output and `info` must be disjoint and remain alive until stream
+completion. For each matrix `info` is 0 on success, a positive 1-based index
+of a non-positive-definite leading minor, -1 for a nonfinite lower-triangle
+input, and -2 for a nonfinite factor. The output is all NaNs on failure.
+
+The TRSM launch is asynchronous. Keep input, output and `info` device buffers
+disjoint and alive until the stream completes; inspect every `info` entry:
+0 means success, a positive value is a 1-based zero-diagonal index, -1 means
+nonfinite lower-triangle input, and -2 means nonfinite output. Failed matrices
+contain NaNs. TRSM itself does not report singularity or check conditioning,
+so a successful status is not a guarantee of numerical accuracy.
+
+cuSolverDx 0.2 is part of MathDx 25.06 and requires its headers, commonDx and
+CUTLASS dependencies, and device-LTO linking against `libcusolverdx`. For an
+x86-64 Linux CUDA machine with MathDx installed, use the actual package paths
+and your GPU architecture, for example:
+
+```sh
+nvcc -std=c++17 -dlto -arch=sm_80 -DTRI_INV_ARCH=800 \
+  -I/path/to/mathdx/include -I/path/to/cutlass/include \
+  tests/test_whitening_kernel.cu -L/path/to/mathdx/lib -lcusolverdx \
+  -o /tmp/test_whitening_kernel
+/tmp/test_whitening_kernel
+compute-sanitizer --tool memcheck /tmp/test_whitening_kernel
+compute-sanitizer --tool racecheck /tmp/test_whitening_kernel
+```
+
+See the [cuSolverDx 0.2 installation guide](https://docs.nvidia.com/cuda/cusolverdx/0.2.0/get_started/installation.html)
+for platform-specific library and device-link requirements.
