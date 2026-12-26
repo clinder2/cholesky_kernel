@@ -21,7 +21,8 @@ def load_whitening_extension(sm):
     cutlass = Path(cutlass).expanduser().resolve()
     include = root / "include"
     lib = root / "lib"
-    if not (include / "cusolverdx.hpp").is_file() or not (lib / "libcusolverdx.a").is_file():
+    cusolverdx = lib / "libcusolverdx.a"
+    if not (include / "cusolverdx.hpp").is_file() or not cusolverdx.is_file():
         raise RuntimeError(f"MATHDX_ROOT must contain include/cusolverdx.hpp and lib/libcusolverdx.a: {root}")
     if not (cutlass / "cutlass" / "cutlass.h").is_file():
         raise RuntimeError(f"CUTLASS_INCLUDE_DIR must contain cutlass/cutlass.h: {cutlass}")
@@ -51,6 +52,7 @@ def load_whitening_extension(sm):
             name=name,
             sources=[str(cpp), str(cuda)],
             include_dirs=[str(csrc), str(include), str(cutlass)],
+            extra_objects=[str(cusolverdx)],
             extra_compile_args={
                 "cxx": ["-O2"],
                 # MathDx's headers use CUDA half/bfloat16 operators and conversions.

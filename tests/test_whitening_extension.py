@@ -141,6 +141,8 @@ class WhiteningTests(unittest.TestCase):
                         kwargs = extension.call_args.kwargs
                         self.assertNotIn("dlink", kwargs)
                         self.assertNotIn("dlink_libraries", kwargs)
+                        self.assertEqual(kwargs["extra_objects"],
+                                         [str(root.resolve() / "lib/libcusolverdx.a")])
                         compile_flags = kwargs["extra_compile_args"]["nvcc"]
                         link_flags = kwargs["extra_compile_args"]["nvcc_dlink"]
                         for macro in ("__CUDA_NO_HALF_OPERATORS__",
