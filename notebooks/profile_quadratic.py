@@ -64,7 +64,7 @@ def make_optimizer(variant, parameter, defaults={"lr": 0.1, "beta": 0.1, "matrix
         **defaults,
         "custom_sci_kernel": variant == "scishampoo_custom",
         "sci_iterations": 20,
-        "sci_tolerance": 1,
+        "sci_tolerance": 0.01,
     })
 
 

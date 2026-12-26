@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import torch
 
@@ -63,7 +64,10 @@ class QuadraticProfilingTests(unittest.TestCase):
         self.assertTrue(all(variant in VARIANTS for variant in variants))
 
     def test_schedule_boundaries_and_monotonicity(self):
-        values = [get_lr(i, 1000) for i in range(1000)]
+        with mock.patch("notebooks.profile_quadratic.LR_SCHEDULE", "WCD"):
+            values = [get_lr(i, 1000, 0.1) for i in range(1000)]
+            with self.assertRaises(ValueError):
+                get_lr(1000, 1000, 0.1)
         self.assertAlmostEqual(values[0], 0.001)
         self.assertAlmostEqual(values[99], 0.1)
         self.assertAlmostEqual(values[100], 0.1)
@@ -73,8 +77,28 @@ class QuadraticProfilingTests(unittest.TestCase):
         self.assertTrue(all(a <= b for a, b in zip(values[:99], values[1:100])))
         self.assertTrue(all(a >= b for a, b in zip(values[800:-1], values[801:])))
         self.assertTrue(all(math.isfinite(value) for value in values))
-        with self.assertRaises(ValueError):
-            get_lr(1000, 1000)
+        with mock.patch("notebooks.profile_quadratic.LR_SCHEDULE", "constant"):
+            self.assertEqual(get_lr(0, 1000, 0.3), 0.3)
+
+    def test_sci_torch_quadratic_loss_decreases(self):
+        threads = torch.get_num_threads()
+        try:
+            torch.set_num_threads(2)
+            torch.manual_seed(42)
+            n = 128
+            a = 0.5 * torch.rand(n, n) / math.sqrt(n)
+            model = QuadraticModel(a, torch.rand(n, n))
+            optimizer = make_optimizer("scishampoo_torch", model.weight,
+                                       {"lr": 0.3, "beta": 0.85, "matrix_eps": 10})
+            initial_loss = model().item()
+            for _ in range(20):
+                optimizer.zero_grad(set_to_none=True)
+                loss = model()
+                loss.backward()
+                optimizer.step()
+            self.assertLess(model().item(), initial_loss * 0.5)
+        finally:
+            torch.set_num_threads(threads)
 
     def test_objective_gradient(self):
         a = torch.tensor([[2.0, 1.0], [0.0, 3.0]], dtype=torch.float64)
