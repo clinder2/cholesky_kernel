@@ -60,8 +60,6 @@ class WhiteningShampoo(Optimizer):
                 custom = group.get("custom_whitening_kernel", self.kernel)
                 if custom and (p.device.type != "cuda" or p.dtype != torch.float32):
                     raise ValueError("Custom WhiteningShampoo requires CUDA float32 parameters.")
-                if custom and (min(p.shape) < 1 or max(p.shape) > 32):
-                    raise ValueError("Custom WhiteningShampoo supports dimensions 1..32.")
                 epsilon = group.get("epsilon", group.get("matrix_eps", 0.001))
                 if not math.isfinite(epsilon) or epsilon <= 0:
                     raise ValueError("epsilon must be positive and finite.")

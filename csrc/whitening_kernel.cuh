@@ -10,7 +10,7 @@
 #include <math.h>
 
 namespace whitening {
-constexpr int WHITENING_MAX_N = 32;
+constexpr int WHITENING_MAX_N = 1e9;
 
 // The descriptor's dimensions are compile-time constants. SM is encoded as
 // 800 for compute capability 8.0, 750 for 7.5, and so on.
