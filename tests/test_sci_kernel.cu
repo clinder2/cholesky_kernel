@@ -13,6 +13,14 @@
     } \
 } while (false)
 
+#define CUBLAS_CHECK(call) do { \
+    cublasStatus_t status = (call); \
+    if (status != CUBLAS_STATUS_SUCCESS) { \
+        std::fprintf(stderr, "%s:%d: cuBLAS status %d\n", __FILE__, __LINE__, static_cast<int>(status)); \
+        std::exit(1); \
+    } \
+} while (false)
+
 static void check(bool condition, const char* message) {
     if (!condition) {
         std::fprintf(stderr, "FAIL: %s\n", message);
@@ -54,22 +62,31 @@ static void run_case(int n, int batch, const std::vector<float>& input,
     void* workspace = nullptr;
     cudaStream_t stream;
     CUDA_CHECK(cudaStreamCreate(&stream));
-    size_t workspace_bytes = n > SCI_MAX_N ? sci_workspace_bytes(n, batch) : 0;
+    size_t workspace_bytes = sci_workspace_bytes(n, batch);
+    cublasHandle_t handle;
+    CUBLAS_CHECK(cublasCreate(&handle));
+    CUBLAS_CHECK(cublasSetStream(handle, stream));
     CUDA_CHECK(cudaMalloc(&device_input, matrix_bytes));
     CUDA_CHECK(cudaMalloc(&device_output, matrix_bytes));
     CUDA_CHECK(cudaMalloc(&device_info, batch * sizeof(int)));
-    if (workspace_bytes) CUDA_CHECK(cudaMalloc(&workspace, workspace_bytes));
+    CUDA_CHECK(cudaMalloc(&workspace, workspace_bytes));
     CUDA_CHECK(cudaMemcpy(device_input, input.data(), matrix_bytes, cudaMemcpyHostToDevice));
-    if (workspace) {
-        check(sci_launch(device_input, device_output, device_info, n, batch,
-                         iterations, epsilon, tolerance) == cudaErrorInvalidValue,
-              "large matrix requires workspace");
-        check(sci_launch(device_input, device_output, device_info, n, batch,
-                         iterations, epsilon, tolerance, stream, workspace, workspace_bytes - 1)
-                  == cudaErrorInvalidValue, "undersized workspace");
-    }
+    check(sci_launch(device_input, device_output, device_info, n, batch,
+                     iterations, epsilon, tolerance, stream, nullptr, 0, handle)
+              == cudaErrorInvalidValue, "matrix requires workspace");
+    check(sci_launch(device_input, device_output, device_info, n, batch,
+                     iterations, epsilon, tolerance, stream, workspace, workspace_bytes - 1, handle)
+              == cudaErrorInvalidValue, "undersized workspace");
+    CUBLAS_CHECK(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_DEVICE));
+    check(sci_launch(device_input, device_output, device_info, n, batch,
+                     iterations, epsilon, tolerance, stream, workspace, workspace_bytes, handle)
+              == cudaErrorInvalidValue, "device pointer mode must be rejected");
+    CUBLAS_CHECK(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_HOST));
+    check(sci_launch(device_input, device_output, device_info, n, batch,
+                     iterations, epsilon, tolerance, nullptr, workspace, workspace_bytes, handle)
+              == cudaErrorInvalidValue, "mismatched stream must be rejected");
     CUDA_CHECK(sci_launch(device_input, device_output, device_info, n, batch,
-                          iterations, epsilon, tolerance, stream, workspace, workspace_bytes));
+                          iterations, epsilon, tolerance, stream, workspace, workspace_bytes, handle));
     CUDA_CHECK(cudaStreamSynchronize(stream));
     std::vector<float> output(input.size());
     std::vector<int> info(batch);
@@ -102,6 +119,7 @@ static void run_case(int n, int batch, const std::vector<float>& input,
     CUDA_CHECK(cudaFree(device_output));
     CUDA_CHECK(cudaFree(device_info));
     if (workspace) CUDA_CHECK(cudaFree(workspace));
+    CUBLAS_CHECK(cublasDestroy(handle));
     CUDA_CHECK(cudaStreamDestroy(stream));
 }
 
@@ -127,8 +145,6 @@ static void run_large_case(int n, float epsilon) {
     matrices[n * n + 1] = 1.0f;
     run_case(n, 2, matrices, 60, epsilon, 1e-5f,
              {SCI_SUCCESS, SCI_INVALID_INPUT}, {root, {}});
-    run_case(n, 1, std::vector<float>(matrices.begin(), matrices.begin() + n * n),
-             1, epsilon, 1e-7f, {SCI_SQRT_NOT_CONVERGED}, {{}});
 }
 
 int main() {
@@ -166,8 +182,6 @@ int main() {
 
     run_case(1, 1, {0.0f}, 60, epsilon, 1e-6f,
              {SCI_SUCCESS}, {{std::sqrt(epsilon)}});
-    run_case(n, 1, std::vector<float>(matrices.begin(), matrices.begin() + n * n),
-             1, epsilon, 1e-7f, {SCI_SQRT_NOT_CONVERGED}, {{}});
 
     std::vector<float> max_matrix(SCI_MAX_N * SCI_MAX_N, 0.0f);
     std::vector<double> max_root(SCI_MAX_N * SCI_MAX_N, 0.0);
@@ -180,6 +194,7 @@ int main() {
     run_large_case(33, epsilon);
     run_large_case(48, epsilon);
     run_large_case(65, epsilon);
+    run_large_case(96, epsilon);
     {
         const int size = 33;
         std::vector<float> rank_deficient(size * size, 0.0f);

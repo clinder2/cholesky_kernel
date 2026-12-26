@@ -47,37 +47,6 @@ static __global__ void initialize(
     }
 }
 
-// op=1 folds the Newton-Schulz affine transform into the multiply.
-static __global__ void matmul(
-    const float* a, const float* b, float* out, const int* info, int n, int op) {
-    __shared__ float left[TILE][TILE];
-    __shared__ float right[TILE][TILE];
-    int batch = blockIdx.z;
-    if (info[batch] != SCI_SUCCESS) return;
-    int row = blockIdx.y * TILE + threadIdx.y;
-    int col = blockIdx.x * TILE + threadIdx.x;
-    size_t offset = static_cast<size_t>(batch) * n * n;
-    float sum = 0.0f;
-    for (int base = 0; base < n; base += TILE) {
-        int ak = base + threadIdx.x;
-        int bk = base + threadIdx.y;
-        left[threadIdx.y][threadIdx.x] = row < n && ak < n
-            ? a[offset + static_cast<size_t>(row) * n + ak] : 0.0f;
-        right[threadIdx.y][threadIdx.x] = bk < n && col < n
-            ? b[offset + static_cast<size_t>(bk) * n + col] : 0.0f;
-        __syncthreads();
-        #pragma unroll
-        for (int k = 0; k < TILE; ++k) {
-            sum = fmaf(left[threadIdx.y][k], right[k][threadIdx.x], sum);
-        }
-        __syncthreads();
-    }
-    if (row < n && col < n) {
-        out[offset + static_cast<size_t>(row) * n + col] = op
-            ? 0.5f * ((row == col ? 3.0f : 0.0f) - sum) : sum;
-    }
-}
-
 // Both residuals are checked before either workspace is reused.
 static __global__ void check_residuals(
     const float* a, const float* yy, const float* zy, const float* scales,
@@ -172,32 +141,6 @@ static __global__ void chol_update(float* matrix, const int* info, int n, int ba
     for (int k = 0; k < TILE; ++k)
         sum = fmaf(left[threadIdx.y][k], right[k][threadIdx.x], sum);
     if (row < n && col <= row && col < n) a[row * n + col] -= sum;
-}
-
-// Each thread solves independent columns; the triangular row dependency
-// remains sequential within each column.
-static __global__ void invert(
-    const float* work, float* output, int* info, int n) {
-    size_t count = static_cast<size_t>(n) * n;
-    size_t offset = static_cast<size_t>(blockIdx.x) * count;
-    __shared__ int status;
-    if (threadIdx.x == 0) status = info[blockIdx.x];
-    __syncthreads();
-    if (status == SCI_SUCCESS) {
-        sci_detail::inv(work + offset, output + offset, n);
-        for (size_t index = threadIdx.x; index < count; index += blockDim.x) {
-            if (!isfinite(output[offset + index])) {
-                atomicExch(&status, SCI_NOT_POSITIVE_DEFINITE);
-            }
-        }
-        __syncthreads();
-    }
-    if (status != SCI_SUCCESS) {
-        for (size_t index = threadIdx.x; index < count; index += blockDim.x) {
-            output[offset + index] = nanf("");
-        }
-    }
-    if (threadIdx.x == 0) info[blockIdx.x] = status;
 }
 
 }  // namespace sci_tiled

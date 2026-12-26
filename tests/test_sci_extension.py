@@ -1,4 +1,7 @@
 import copy
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
@@ -20,14 +23,43 @@ class SCILoaderTests(unittest.TestCase):
 
     def test_lazy_load_and_cache(self):
         _load_sci_extension.cache_clear()
-        with mock.patch("torch.utils.cpp_extension.load_inline") as load:
-            first = _load_sci_extension()
-            self.assertIs(_load_sci_extension(), first)
-            load.assert_called_once()
-            kwargs = load.call_args.kwargs
-            self.assertIn("sci_torch.cuh", kwargs["cuda_sources"])
-            self.assertEqual(kwargs["functions"], ["LaunchSCI"])
-            self.assertTrue(kwargs["with_cuda"])
+        with TemporaryDirectory() as directory:
+            root, cutlass = Path(directory) / "mathdx", Path(directory) / "cutlass"
+            for path in (root / "include/cusolverdx.hpp", root / "lib/libcusolverdx.a",
+                         cutlass / "cutlass/cutlass.h"):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            built = mock.Mock()
+            built.extra_compile_args = {"nvcc_dlink": ["-dlink"]}
+            command = mock.Mock()
+            command.get_ext_fullpath.return_value = "/tmp/sci.so"
+            distribution = mock.Mock()
+            distribution.get_command_obj.return_value = command
+            module = object()
+            spec = mock.Mock()
+            with (mock.patch.dict(os.environ, {"MATHDX_ROOT": str(root),
+                                              "CUTLASS_INCLUDE_DIR": str(cutlass)}),
+                  mock.patch("torch.utils.cpp_extension.CUDAExtension", return_value=built) as build,
+                  mock.patch("setuptools.Distribution", return_value=distribution),
+                  mock.patch("importlib.util.spec_from_file_location", return_value=spec),
+                  mock.patch("importlib.util.module_from_spec", return_value=module)):
+                self.assertIs(_load_sci_extension(750), module)
+                self.assertIs(_load_sci_extension(750), module)
+                build.assert_called_once()
+                kwargs = build.call_args.kwargs
+                self.assertIn("cublas", kwargs["libraries"])
+                self.assertEqual(kwargs["extra_objects"], [str(root.resolve() / "lib/libcusolverdx.a")])
+                self.assertIn("-gencode=arch=compute_75,code=lto_75",
+                              kwargs["extra_compile_args"]["nvcc"])
+                self.assertIn("-lcusolverdx", kwargs["extra_compile_args"]["nvcc_dlink"])
+                self.assertIn("-dlto", kwargs["extra_compile_args"]["nvcc_dlink"])
+                command.run.assert_called_once()
+
+    def test_missing_mathdx_is_reported(self):
+        _load_sci_extension.cache_clear()
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "MATHDX_ROOT"):
+                _load_sci_extension(750)
 
     def test_cpu_error_before_build_or_state_update(self):
         p = torch.nn.Parameter(torch.ones(2, 2))
@@ -40,13 +72,28 @@ class SCILoaderTests(unittest.TestCase):
         torch.testing.assert_close(p, torch.ones_like(p))
         self.assertEqual(torch.count_nonzero(opt.state[p]["L"]).item(), 0)
 
+    def test_tiled_forward_substitution_reference(self):
+        torch.manual_seed(42)
+        for n in (1, 31, 32, 33, 65, 96):
+            with self.subTest(n=n):
+                lower = torch.tril(torch.randn(2, n, n, dtype=torch.float64) * 0.02)
+                lower.diagonal(dim1=-2, dim2=-1).add_(2.0)
+                result = torch.eye(n, dtype=lower.dtype).expand(2, n, n).clone()
+                for base in range(0, n, 32):
+                    end = min(base + 32, n)
+                    result[:, base:end] = torch.linalg.solve_triangular(
+                        lower[:, base:end, base:end], result[:, base:end], upper=False)
+                    result[:, end:] -= lower[:, end:, base:end] @ result[:, base:end]
+                torch.testing.assert_close(result @ lower, torch.eye(n, dtype=lower.dtype).expand_as(result))
+
 
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA is not available")
 class SCIIntegrationTests(unittest.TestCase):
     def test_factor_batched_small_and_tiled_nondefault_stream(self):
-        extension = _load_sci_extension()
+        major, minor = torch.cuda.get_device_capability()
+        extension = _load_sci_extension(major * 100 + minor * 10)
         stream = torch.cuda.Stream()
-        for n in (2, 33, 48):
+        for n in (2, 16, 32, 33, 48):
             with self.subTest(n=n), torch.cuda.stream(stream):
                 generator = torch.Generator(device="cuda").manual_seed(n)
                 matrix = torch.randn(2, n, n, device="cuda", generator=generator)
@@ -57,7 +104,8 @@ class SCIIntegrationTests(unittest.TestCase):
                 torch.testing.assert_close(actual, expected, rtol=3e-3, atol=3e-4)
 
     def test_invalid_inputs_and_numerical_failure(self):
-        extension = _load_sci_extension()
+        major, minor = torch.cuda.get_device_capability()
+        extension = _load_sci_extension(major * 100 + minor * 10)
         with self.assertRaisesRegex(RuntimeError, "CUDA"):
             extension.LaunchSCI(torch.eye(2).unsqueeze(0), 60, 0.1, 1e-5)
         with self.assertRaisesRegex(RuntimeError, "float32"):
@@ -67,8 +115,8 @@ class SCIIntegrationTests(unittest.TestCase):
             extension.LaunchSCI(torch.ones(1, 2, 2, device="cuda").transpose(1, 2),
                                 60, 0.1, 1e-5)
         with self.assertRaisesRegex(RuntimeError, "batch index 0.*status 2"):
-            extension.LaunchSCI(torch.diag(torch.tensor([1., 4.], device="cuda")).unsqueeze(0),
-                                1, 0.1, 1e-7)
+            extension.LaunchSCI(torch.diag(torch.tensor([-2., 4.], device="cuda")).unsqueeze(0),
+                                60, 0.1, 1e-7)
 
     def test_optimizer_reference_inactive_and_failure_state(self):
         p = torch.nn.Parameter(torch.ones(2, 3, device="cuda"))

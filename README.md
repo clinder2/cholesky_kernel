@@ -33,13 +33,13 @@ SCIShampoo takes the symmetric square root, then the lower Cholesky factor,
 then its inverse; this generally differs from a symmetric inverse fourth root.
 SCIShampoo uses the PyTorch implementation by default; set
 `custom_sci_kernel=True` to use the CUDA float32 implementation. On its first
-active step the custom implementation uses `torch.utils.cpp_extension.load_inline`
-to build the CUDA extension, requiring a
-CUDA-enabled PyTorch installation, CUDA toolkit (nvcc), a compatible host C++
-compiler, and Ninja. Subsequent calls reuse the extension. The wrapper checks
-the kernel's per-matrix status on the host, synchronizing the current stream;
-failed convergence raises an error rather than applying invalid updates.
-`sci_iterations` and `sci_tolerance` control Newton-Schulz convergence checks.
+active step the custom implementation builds a CUDA extension with cuSolverDx
+device linking, requiring CUDA-enabled PyTorch, nvcc, a compatible C++ compiler,
+Ninja, and the MathDx and CUTLASS paths described below. Subsequent calls reuse
+the extension. The wrapper checks per-matrix status on the host, synchronizing
+the current stream. The custom square-root residual checks currently reject
+nonfinite results only; `sci_tolerance` is validated but not applied to those
+checks.
 
 The final cell of `notebooks/profiling.ipynb` runs three separate Nsight Systems
 profiles of the quadratic workload in `notebooks/profile_quadratic.py`: Shampoo,
@@ -68,11 +68,9 @@ FP32 matrices. For each matrix it computes
 factor, not the symmetric matrix power `(A + epsilon I)^(-1/4)`. The SCIShampoo
 optimizer calls this through the PyTorch wrapper in `csrc/sci_torch.cuh`.
 
-For `N <= 32` the original single-block fused implementation uses four shared
-matrix buffers. Larger matrices use a multi-launch pipeline: Newton-Schulz
-matrix multiplications and blocked Cholesky updates use 16 x 16 shared-memory
-tiles and global workspace. Cholesky's diagonal panels are sequential, and
-inversion uses one block per matrix with independent column solves. It
+For all sizes the multi-launch pipeline uses batched cuBLAS GEMM for the
+Newton--Schulz iterations, 16 x 16 blocked Cholesky updates, and tiled cuSolverDx
+TRSM solves with cuBLAS GEMM updates for the triangular inverse. It
 supports `1 <= N <= 46340` and batches up to 65535, subject to GPU memory and
 launch limits. This upper dimension bound is an indexing limit, not a practical
 performance recommendation. Positive damping, iteration count and residual
@@ -81,24 +79,28 @@ damping. For each input, the device `info` array reports `SCI_SUCCESS`,
 `SCI_INVALID_INPUT`, `SCI_SQRT_NOT_CONVERGED`, or
 `SCI_NOT_POSITIVE_DEFINITE`; failures write NaNs to that output. Check both the
 launch return value and the status array after the stream completes. The
-iteration checks both the square-root residual and the inverse-root consistency
-residual. These do not guarantee accurate inverse factors for ill-conditioned
+iteration checks whether the square-root and inverse-root residuals are finite,
+but does not currently enforce the tolerance. This does not guarantee accurate inverse factors for ill-conditioned
 inputs; choose damping and validate error for the workload.
 Input and output buffers must not overlap. This version prioritizes clarity over
 performance and has not been benchmarked.
 
-For `N > 32`, allocate `sci_workspace_bytes(N, batch)` bytes of device memory
-and pass it as the last two arguments to `sci_launch`, after the CUDA stream:
+For every size, allocate `sci_workspace_bytes(N, batch)` bytes of device memory.
+Pass a cuBLAS handle configured for the same stream and host pointer mode:
 
 ```cpp
 size_t bytes = sci_workspace_bytes(n, batch);
 void* workspace = nullptr;
+cublasHandle_t handle;
 // Check each CUDA return value in production.
+cublasCreate(&handle);
+cublasSetStream(handle, stream);
 cudaMalloc(&workspace, bytes);
 sci_launch(a, output, info, n, batch, iterations, epsilon, tolerance,
-           stream, workspace, bytes);
+           stream, workspace, bytes, handle);
 cudaStreamSynchronize(stream);  // Then check info and release workspace.
 cudaFree(workspace);
+cublasDestroy(handle);
 ```
 
 The workspace, input, output and status buffers must not overlap, and must
@@ -109,7 +111,10 @@ matrices per batch element plus one float per element of the batch.
 With the CUDA toolkit and a CUDA GPU, run the standalone numerical tests:
 
 ```sh
-nvcc -std=c++14 -O2 tests/test_sci_kernel.cu -o /tmp/test_sci_kernel
+nvcc -std=c++17 -O2 -dlto -arch=sm_80 -DWHITENING_SM=800 \
+  -I"$MATHDX_ROOT/include" -I"$CUTLASS_INCLUDE_DIR" \
+  tests/test_sci_kernel.cu -L"$MATHDX_ROOT/lib" -lcusolverdx -lcublas \
+  -o /tmp/test_sci_kernel
 /tmp/test_sci_kernel
 compute-sanitizer --tool memcheck /tmp/test_sci_kernel
 compute-sanitizer --tool racecheck /tmp/test_sci_kernel
