@@ -1,6 +1,8 @@
 import ast
 import json
 import math
+import os
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +14,38 @@ from shampoo_package.Shampoo import Shampoo
 
 
 class QuadraticProfilingTests(unittest.TestCase):
+    def test_notebook_whitening_environment(self):
+        path = Path(__file__).resolve().parents[1] / "notebooks" / "profiling.ipynb"
+        notebook = json.loads(path.read_text())
+        cell = ast.parse("".join(notebook["cells"][-1]["source"]))
+        setup = next(node for node in cell.body if isinstance(node, ast.If)
+                     and isinstance(node.test, ast.Compare)
+                     and isinstance(node.test.left, ast.Constant)
+                     and node.test.left.value == "whitening_custom")
+        code = compile(ast.Module(body=[setup], type_ignores=[]), str(path), "exec")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "mathdx"
+            cutlass = Path(directory) / "cutlass"
+            for file in (root / "include/cusolverdx.hpp", root / "lib/libcusolverdx.a",
+                         cutlass / "cutlass/cutlass.h"):
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+            env = {"MATHDX_ROOT": str(root), "CUTLASS_INCLUDE_DIR": str(cutlass)}
+            exec(code, {"env": env, "variants": ("whitening_custom",), "Path": Path, "os": os})
+            self.assertEqual(env["MATHDX_ROOT"], str(root.resolve()))
+            self.assertEqual(env["CUTLASS_INCLUDE_DIR"], str(cutlass.resolve()))
+            bundled = root / "external/cutlass/include/cutlass/cutlass.h"
+            bundled.parent.mkdir(parents=True)
+            bundled.touch()
+            env = {"MATHDX_ROOT": str(root)}
+            exec(code, {"env": env, "variants": ("whitening_custom",), "Path": Path, "os": os})
+            self.assertEqual(env["CUTLASS_INCLUDE_DIR"], str(bundled.parent.parent.resolve()))
+            bundled.unlink()
+            with self.assertRaisesRegex(FileNotFoundError, "cutlass.h"):
+                exec(code, {"env": {"MATHDX_ROOT": str(root)},
+                            "variants": ("whitening_custom",), "Path": Path, "os": os})
+            exec(code, {"env": {}, "variants": ("shampoo",), "Path": Path, "os": os})
+
     def test_notebook_variants_are_complete_worker_choices(self):
         path = Path(__file__).resolve().parents[1] / "notebooks" / "profiling.ipynb"
         notebook = json.loads(path.read_text())

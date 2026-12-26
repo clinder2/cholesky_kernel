@@ -129,19 +129,32 @@ class WhiteningTests(unittest.TestCase):
                   mock.patch("setuptools.Distribution", return_value=distribution),
                   mock.patch("importlib.util.spec_from_file_location", return_value=spec),
                   mock.patch("importlib.util.module_from_spec", return_value=module)):
-                self.assertIs(load_whitening_extension(800), module)
-                self.assertIs(load_whitening_extension(800), module)
-                extension.assert_called_once()
-                kwargs = extension.call_args.kwargs
-                self.assertTrue(kwargs["dlink"])
-                self.assertEqual(kwargs["dlink_libraries"], ["cusolverdx"])
-                self.assertIn("-dlto", kwargs["extra_compile_args"]["nvcc"])
-                self.assertIn("-DWHITENING_SM=800", kwargs["extra_compile_args"]["nvcc"])
-                self.assertIn("-gencode=arch=compute_80,code=sm_80",
-                              kwargs["extra_compile_args"]["nvcc_dlink"])
+                for sm in (750, 800):
+                    with self.subTest(sm=sm):
+                        extension.reset_mock()
+                        built_extension.extra_compile_args["nvcc_dlink"] = [
+                            "-dlink", "-L/path with spaces/lib", "-lcusolverdx"
+                        ]
+                        self.assertIs(load_whitening_extension(sm), module)
+                        self.assertIs(load_whitening_extension(sm), module)
+                        extension.assert_called_once()
+                        kwargs = extension.call_args.kwargs
+                        self.assertNotIn("dlink", kwargs)
+                        self.assertNotIn("dlink_libraries", kwargs)
+                        compile_flags = kwargs["extra_compile_args"]["nvcc"]
+                        link_flags = kwargs["extra_compile_args"]["nvcc_dlink"]
+                        self.assertNotIn("-dlto", compile_flags)
+                        self.assertIn(f"-DWHITENING_SM={sm}", compile_flags)
+                        self.assertIn(f"-gencode=arch=compute_{sm // 10},code=lto_{sm // 10}",
+                                      compile_flags)
+                        self.assertIn(f"-arch=sm_{sm // 10}", link_flags)
+                        self.assertIn("-dlink", link_flags)
+                        self.assertIn("-dlto", link_flags)
+                        self.assertIn(f"-L{root.resolve() / 'lib'}", link_flags)
+                        self.assertIn("-lcusolverdx", link_flags)
                 self.assertIn("'-L/path with spaces/lib'",
                               built_extension.extra_compile_args["nvcc_dlink"])
-                command.run.assert_called_once()
+                self.assertEqual(command.run.call_count, 2)
         load_whitening_extension.cache_clear()
 
 

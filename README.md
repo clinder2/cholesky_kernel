@@ -136,6 +136,8 @@ exception; status checks synchronize the current stream.
 The whitening extension is built lazily per GPU architecture. cuSolverDx
 requires device LTO linking, which PyTorch's `load_inline` does not expose, so
 this extension uses PyTorch's `CUDAExtension` with a device-link step instead.
+CUDA source is compiled to architecture-specific LTO IR, then device-linked
+with `-dlto` and the target GPU architecture against cuSolverDx.
 Install cuSolverDx 0.2 and its prerequisites as described below, and set:
 
 ```sh
@@ -146,6 +148,10 @@ python -m unittest discover -s tests -p test_whitening_extension.py -v
 
 The builder expects `MATHDX_ROOT/include/cusolverdx.hpp`,
 `MATHDX_ROOT/lib/libcusolverdx.a`, and `CUTLASS_INCLUDE_DIR/cutlass/cutlass.h`.
+The final profiling notebook cell defaults to the MathDx 26.10 CUDA 13 archive
+extracted under `/opt/nvidia` and its bundled CUTLASS headers. Set
+`MATHDX_ROOT` and `CUTLASS_INCLUDE_DIR` in the notebook environment to override
+those paths. The cell checks the required files before starting Nsight.
 It requires Ninja, a compatible CUDA toolkit and an x86-64 Linux MathDx static
 library. GPU integration tests run when CUDA and both environment variables
 are available.

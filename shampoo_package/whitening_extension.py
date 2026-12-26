@@ -30,7 +30,9 @@ def load_whitening_extension(sm):
 
     csrc = Path(__file__).resolve().parent.parent / "csrc"
     name = f"whitening_shampoo_cuda_sm{sm}"
-    arch = f"-gencode=arch=compute_{sm // 10},code=sm_{sm // 10}"
+    arch = sm // 10
+    compile_arch = f"-gencode=arch=compute_{arch},code=lto_{arch}"
+    link_arch = f"-arch=sm_{arch}"
     with TemporaryDirectory(prefix="whitening_extension_") as build_dir:
         build = Path(build_dir)
         cpp = build / "bindings.cpp"
@@ -49,13 +51,10 @@ def load_whitening_extension(sm):
             name=name,
             sources=[str(cpp), str(cuda)],
             include_dirs=[str(csrc), str(include), str(cutlass)],
-            library_dirs=[str(lib)],
-            dlink=True,
-            dlink_libraries=["cusolverdx"],
             extra_compile_args={
                 "cxx": ["-O2"],
-                "nvcc": ["-O2", "-rdc=true", "-dlto", f"-DWHITENING_SM={sm}", arch],
-                "nvcc_dlink": [arch],
+                "nvcc": ["-O2", "-rdc=true", f"-DWHITENING_SM={sm}", compile_arch],
+                "nvcc_dlink": ["-dlink", link_arch, "-dlto", f"-L{lib}", "-lcusolverdx"],
             },
         )
         # PyTorch's Ninja device-link rule does not quote its argument list.
