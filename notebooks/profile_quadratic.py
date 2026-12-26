@@ -22,6 +22,7 @@ LR_SCHEDULE = "constant"
 
 def get_lr(iteration, total_iters, curr_lr, peak_lr=0.1, min_lr=0.001):
     """Linear warmup for 10%, constant to 80%, then cosine decay."""
+    global LR_SCHEDULE
     if LR_SCHEDULE == "constant":
         return curr_lr
     if total_iters < 10 or not 0 <= iteration < total_iters:
@@ -62,8 +63,8 @@ def make_optimizer(variant, parameter, defaults={"lr": 0.1, "beta": 0.1, "matrix
     return SCIShampoo([parameter], {
         **defaults,
         "custom_sci_kernel": variant == "scishampoo_custom",
-        "sci_iterations": 60,
-        "sci_tolerance": 1000,
+        "sci_iterations": 20,
+        "sci_tolerance": 1,
     })
 
 
@@ -103,6 +104,7 @@ def main():
     a = 0.5 * torch.rand(args.size, args.size, device=device) / math.sqrt(args.size)
     initial_weight = torch.rand(args.size, args.size, device=device)
     defaults = {'lr': args.lr, 'beta': args.beta, 'matrix_eps': args.matrix_eps}
+    global LR_SCHEDULE
     LR_SCHEDULE = args.lr_schedule
 
     # Warm up CUDA and compile the extension outside the capture, then reset

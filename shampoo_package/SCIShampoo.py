@@ -161,8 +161,12 @@ class SCIShampoo(Optimizer):
                         raise RuntimeError("Newton--Schulz square root did not converge.")
                 left = (left + left.mT) * 0.5
                 right = (right + right.mT) * 0.5
-                left = torch.linalg.inv(torch.linalg.cholesky(left))
-                right = torch.linalg.inv(torch.linalg.cholesky(right))
+                left = torch.linalg.solve_triangular(torch.linalg.cholesky_ex(left), torch.eye(
+                    next_L.shape[-1], dtype=next_L.dtype, device=next_L.device
+                ))
+                right = torch.linalg.solve_triangular(torch.linalg.cholesky(right), torch.eye(
+                    next_R.shape[-1], dtype=next_R.dtype, device=next_R.device
+                ))
 
             else:
                 iterations = group.get("sci_iterations", 60)
