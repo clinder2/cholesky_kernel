@@ -138,6 +138,8 @@ requires device LTO linking, which PyTorch's `load_inline` does not expose, so
 this extension uses PyTorch's `CUDAExtension` with a device-link step instead.
 CUDA source is compiled to architecture-specific LTO IR, then device-linked
 with `-dlto` and the target GPU architecture against cuSolverDx.
+The whitening CUDA compilation also re-enables CUDA half and bfloat16
+operators and conversions needed by MathDx headers.
 Install cuSolverDx 0.2 and its prerequisites as described below, and set:
 
 ```sh

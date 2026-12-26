@@ -143,6 +143,11 @@ class WhiteningTests(unittest.TestCase):
                         self.assertNotIn("dlink_libraries", kwargs)
                         compile_flags = kwargs["extra_compile_args"]["nvcc"]
                         link_flags = kwargs["extra_compile_args"]["nvcc_dlink"]
+                        for macro in ("__CUDA_NO_HALF_OPERATORS__",
+                                      "__CUDA_NO_HALF_CONVERSIONS__",
+                                      "__CUDA_NO_HALF2_OPERATORS__",
+                                      "__CUDA_NO_BFLOAT16_CONVERSIONS__"):
+                            self.assertIn(f"-U{macro}", compile_flags)
                         self.assertNotIn("-dlto", compile_flags)
                         self.assertIn(f"-DWHITENING_SM={sm}", compile_flags)
                         self.assertIn(f"-gencode=arch=compute_{sm // 10},code=lto_{sm // 10}",

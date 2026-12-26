@@ -53,7 +53,16 @@ def load_whitening_extension(sm):
             include_dirs=[str(csrc), str(include), str(cutlass)],
             extra_compile_args={
                 "cxx": ["-O2"],
-                "nvcc": ["-O2", "-rdc=true", f"-DWHITENING_SM={sm}", compile_arch],
+                # MathDx's headers use CUDA half/bfloat16 operators and conversions.
+                # These follow PyTorch's default -D flags in the nvcc command.
+                "nvcc": [
+                    "-O2", "-rdc=true",
+                    "-U__CUDA_NO_HALF_OPERATORS__",
+                    "-U__CUDA_NO_HALF_CONVERSIONS__",
+                    "-U__CUDA_NO_HALF2_OPERATORS__",
+                    "-U__CUDA_NO_BFLOAT16_CONVERSIONS__",
+                    f"-DWHITENING_SM={sm}", compile_arch,
+                ],
                 "nvcc_dlink": ["-dlink", link_arch, "-dlto", f"-L{lib}", "-lcusolverdx"],
             },
         )
