@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <vector>
 
 #define CUDA_CHECK(call) do { \
@@ -27,6 +28,81 @@ static void check(bool condition, const char* message) {
         std::fprintf(stderr, "FAIL: %s\n", message);
         std::exit(1);
     }
+}
+
+static void check_initialize(int n) {
+    constexpr int batch = 6;
+    constexpr float epsilon = 0.25f;
+    const size_t count = static_cast<size_t>(n) * n;
+    std::vector<float> input(batch * count, 0.0f);
+    for (int row = 0; row < n; ++row) {
+        for (int col = 0; col < n; ++col) {
+            const size_t index = static_cast<size_t>(row) * n + col;
+            input[index] = row == col ? 2.0f : 0.001f * (row + col + 1);
+        }
+        input[count + static_cast<size_t>(row) * n + row] = 1e20f;
+        input[4 * count + static_cast<size_t>(row) * n + row] = -epsilon;
+    }
+    if (n > 1) {
+        input[count + 1] = 1.0f;
+        input[count + n] = 1.000005f;
+        input[5 * count + 1] = 1.0f;
+    } else {
+        input[5 * count] = std::numeric_limits<float>::quiet_NaN();
+    }
+    input[2 * count + count - 1] = std::numeric_limits<float>::quiet_NaN();
+    input[3 * count] = std::numeric_limits<float>::infinity();
+
+    float *device_input, *device_y, *device_z, *device_scales;
+    int* device_info;
+    const size_t bytes = input.size() * sizeof(float);
+    CUDA_CHECK(cudaMalloc(&device_input, bytes));
+    CUDA_CHECK(cudaMalloc(&device_y, bytes));
+    CUDA_CHECK(cudaMalloc(&device_z, bytes));
+    CUDA_CHECK(cudaMalloc(&device_scales, batch * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&device_info, batch * sizeof(int)));
+    CUDA_CHECK(cudaMemcpy(device_input, input.data(), bytes, cudaMemcpyHostToDevice));
+    sci_tiled::initialize<<<batch, sci_tiled::INITIALIZE_THREADS>>>(
+        device_input, device_y, device_z, device_scales, device_info, n, epsilon);
+    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(cudaDeviceSynchronize());
+    std::vector<float> y(input.size()), z(input.size()), scales(batch);
+    std::vector<int> statuses(batch);
+    CUDA_CHECK(cudaMemcpy(y.data(), device_y, bytes, cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(z.data(), device_z, bytes, cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(scales.data(), device_scales, batch * sizeof(float),
+                          cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(statuses.data(), device_info, batch * sizeof(int),
+                          cudaMemcpyDeviceToHost));
+    for (int b = 0; b < batch; ++b) {
+        check(statuses[b] == (b < 2 ? SCI_SUCCESS : SCI_INVALID_INPUT),
+              "initialization reports invalid input per matrix");
+        double sum = 0.0;
+        if (b < 2) {
+            for (size_t i = 0; i < count; ++i) {
+                double value = static_cast<double>(input[b * count + i]) +
+                    (i / n == i % n ? epsilon : 0.0);
+                sum += value * value;
+            }
+            double expected_scale = std::sqrt(sum);
+            check(std::fabs(scales[b] / expected_scale - 1.0) < 1e-6,
+                  "parallel norm agrees with the double-precision reference");
+        }
+        for (size_t i = 0; i < count; ++i) {
+            float expected_y = b < 2
+                ? (input[b * count + i] + (i / n == i % n ? epsilon : 0.0f)) / scales[b]
+                : 0.0f;
+            check(std::fabs(y[b * count + i] - expected_y) < 1e-6,
+                  "initial Y is normalized or zero for invalid input");
+            check(z[b * count + i] == (i / n == i % n ? 1.0f : 0.0f),
+                  "initial Z is identity");
+        }
+    }
+    CUDA_CHECK(cudaFree(device_input));
+    CUDA_CHECK(cudaFree(device_y));
+    CUDA_CHECK(cudaFree(device_z));
+    CUDA_CHECK(cudaFree(device_scales));
+    CUDA_CHECK(cudaFree(device_info));
 }
 
 // Independent double-precision Cholesky and triangular solve on the host.
@@ -202,6 +278,10 @@ static void check_potrf_diagonal_tile(int n, int base) {
 }
 
 int main() {
+    check_initialize(1);
+    check_initialize(11);
+    check_initialize(128);
+    check_initialize(129);
     check_potrf_diagonal_tile(16, 0);
     check_potrf_diagonal_tile(19, 16);
     constexpr int n = 3;

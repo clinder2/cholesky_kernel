@@ -156,7 +156,8 @@ static inline cudaError_t sci_launch(
             n, n, n, &alpha, right, n, stride, left, n, stride,
             &beta, result, n, stride, batch);
     };
-    sci_tiled::initialize<<<batch, 128, 0, stream>>>(a, y, z, scales, info, n, epsilon);
+    sci_tiled::initialize<<<batch, sci_tiled::INITIALIZE_THREADS, 0, stream>>>(
+        a, y, z, scales, info, n, epsilon);
     if ((error = cudaGetLastError()) != cudaSuccess) return error;
     for (int iteration = 0; iteration < iterations; ++iteration) {
         if (gemm(z, y, t) != CUBLAS_STATUS_SUCCESS) return cudaErrorUnknown;

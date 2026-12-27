@@ -5,36 +5,51 @@
 namespace sci_tiled {
 
 constexpr int TILE = 16;
+constexpr int INITIALIZE_THREADS = 128;
+static_assert((INITIALIZE_THREADS & (INITIALIZE_THREADS - 1)) == 0,
+              "Initialization reduction requires a power-of-two block size");
 
-// One block per matrix. This intentionally matches the small path's input
-// validation and double-precision norm calculation.
+// One block per matrix, with a double-precision Frobenius norm reduction.
 static __global__ void initialize(
     const float* a, float* y, float* z, float* scales, int* info,
     int n, float epsilon) {
     size_t count = static_cast<size_t>(n) * n;
     size_t offset = static_cast<size_t>(blockIdx.x) * count;
+    __shared__ double sums[INITIALIZE_THREADS];
+    __shared__ int invalid[INITIALIZE_THREADS];
     __shared__ float scale;
     __shared__ int status;
-    if (threadIdx.x == 0) {
-        double sum = 0.0;
-        status = SCI_SUCCESS;
-        for (size_t index = 0; index < count; ++index) {
-            int row = index / n, col = index % n;
-            float value = a[offset + index];
+    double sum = 0.0;
+    int bad = 0;
+    for (size_t index = threadIdx.x; index < count; index += INITIALIZE_THREADS) {
+        int row = index / n, col = index % n;
+        float value = a[offset + index];
+        if (!isfinite(value)) bad = 1;
+        if (row < col) {
             float transposed = a[offset + static_cast<size_t>(col) * n + row];
-            if (!isfinite(value) ||
-                fabs(static_cast<double>(value) - transposed) >
-                    1e-5 * fmax(fabs(static_cast<double>(value)),
-                                fabs(static_cast<double>(transposed)))) {
-                status = SCI_INVALID_INPUT;
+            if (fabs(static_cast<double>(value) - transposed) >
+                1e-5 * fmax(fabs(static_cast<double>(value)),
+                            fabs(static_cast<double>(transposed)))) {
+                bad = 1;
             }
-            double damped = static_cast<double>(value) + (row == col ? epsilon : 0.0f);
-            sum += damped * damped;
         }
-        scale = static_cast<float>(sqrt(sum));
-        if (!(scale > 0.0f) || !isfinite(scale)) {
-            status = SCI_INVALID_INPUT;
+        double damped = static_cast<double>(value) + (row == col ? epsilon : 0.0f);
+        sum += damped * damped;
+    }
+    sums[threadIdx.x] = sum;
+    invalid[threadIdx.x] = bad;
+    __syncthreads();
+    for (int stride = INITIALIZE_THREADS / 2; stride > 0; stride /= 2) {
+        if (threadIdx.x < stride) {
+            sums[threadIdx.x] += sums[threadIdx.x + stride];
+            invalid[threadIdx.x] |= invalid[threadIdx.x + stride];
         }
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        scale = static_cast<float>(sqrt(sums[0]));
+        status = invalid[0] || !(scale > 0.0f) || !isfinite(scale)
+            ? SCI_INVALID_INPUT : SCI_SUCCESS;
         scales[blockIdx.x] = scale;
         info[blockIdx.x] = status;
     }
