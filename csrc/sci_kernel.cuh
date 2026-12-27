@@ -26,11 +26,23 @@ enum SciStatus {
 
 namespace sci_detail {
 constexpr int SOLVE_TILE = 32;
+constexpr int CORRECTION_BLOCK_X = 32;
+constexpr int CORRECTION_BLOCK_Y = 8;
+
+static inline dim3 correction_grid(int n, int batch) {
+    return dim3((n + CORRECTION_BLOCK_X - 1) / CORRECTION_BLOCK_X,
+                (n + CORRECTION_BLOCK_Y - 1) / CORRECTION_BLOCK_Y, batch);
+}
 
 static __global__ void correction(float* t, int n) {
-    size_t count = static_cast<size_t>(n) * n, offset = blockIdx.x * count;
-    for (size_t i = threadIdx.x; i < count; i += blockDim.x)
-        t[offset + i] = 0.5f * ((int)(i / n == i % n) * 3.0f) - t[offset + i]);
+    const int col = blockIdx.x * blockDim.x + threadIdx.x;
+    const int row = blockIdx.y * blockDim.y + threadIdx.y;
+    const int batch = blockIdx.z;
+
+    if (row < n && col < n) {
+        const size_t index = (static_cast<size_t>(batch) * n + row) * n + col;
+        t[index] = 0.5f * ((row == col ? 3.0f : 0.0f) - t[index]);
+    }
 }
 
 static __global__ void identity(float* output, int n) {
@@ -159,9 +171,11 @@ static inline cudaError_t sci_launch(
     sci_tiled::initialize<<<batch, sci_tiled::INITIALIZE_THREADS, 0, stream>>>(
         a, y, z, scales, info, n, epsilon);
     if ((error = cudaGetLastError()) != cudaSuccess) return error;
+    dim3 correction_block(sci_detail::CORRECTION_BLOCK_X, sci_detail::CORRECTION_BLOCK_Y);
+    dim3 correction_grid = sci_detail::correction_grid(n, batch);
     for (int iteration = 0; iteration < iterations; ++iteration) {
         if (gemm(z, y, t) != CUBLAS_STATUS_SUCCESS) return cudaErrorUnknown;
-        sci_detail::correction<<<batch, 256, 0, stream>>>(t, n);
+        sci_detail::correction<<<correction_grid, correction_block, 0, stream>>>(t, n);
         if ((error = cudaGetLastError()) != cudaSuccess) return error;
         if (gemm(y, t, next_y) != CUBLAS_STATUS_SUCCESS ||
             gemm(t, z, next_z) != CUBLAS_STATUS_SUCCESS) return cudaErrorUnknown;
