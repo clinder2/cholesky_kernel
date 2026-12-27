@@ -128,10 +128,16 @@ static inline cudaError_t sci_launch(
     if (properties.major * 100 + properties.minor * 10 != WHITENING_SM)
         return cudaErrorInvalidDeviceFunction;
     using TRSM = whitening::TriangularInverse<WHITENING_SM, sci_detail::SOLVE_TILE>;
+    using POTRF = whitening::BatchedCholesky<WHITENING_SM, sci_tiled::TILE>;
     constexpr size_t ae = (static_cast<size_t>(TRSM::lda) * sci_detail::SOLVE_TILE + 3) & ~size_t(3);
     constexpr size_t buffers = (ae + static_cast<size_t>(TRSM::ldb) * sci_detail::SOLVE_TILE) * sizeof(float);
     constexpr size_t shared = TRSM::shared_memory_size > buffers ? TRSM::shared_memory_size : buffers;
-    if (shared > static_cast<size_t>(properties.sharedMemPerBlock)) return cudaErrorInvalidConfiguration;
+    constexpr size_t chol_buffer = static_cast<size_t>(POTRF::lda) * sci_tiled::TILE * sizeof(float);
+    constexpr size_t chol_shared = POTRF::shared_memory_size > chol_buffer
+        ? POTRF::shared_memory_size : chol_buffer;
+    if (shared > static_cast<size_t>(properties.sharedMemPerBlock) ||
+        chol_shared > static_cast<size_t>(properties.sharedMemPerBlock))
+        return cudaErrorInvalidConfiguration;
 
     size_t elements = static_cast<size_t>(batch) * n * n;
     const long long stride = static_cast<long long>(n) * n;
@@ -169,7 +175,8 @@ static inline cudaError_t sci_launch(
     sci_tiled::prepare_root<<<grid, threads, 0, stream>>>(y, next_y, scales, info, n);
     if ((error = cudaGetLastError()) != cudaSuccess) return error;
     for (int base = 0; base < n; base += sci_tiled::TILE) {
-        sci_tiled::chol_diagonal<<<batch, 1, 0, stream>>>(next_y, info, n, base);
+        sci_tiled::chol_diagonal<POTRF><<<batch, POTRF::block_dim, chol_shared, stream>>>(
+            next_y, info, n, base);
         if ((error = cudaGetLastError()) != cudaSuccess) return error;
         int remaining = n - base - sci_tiled::TILE;
         if (remaining > 0) {

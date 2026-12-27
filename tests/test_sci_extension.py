@@ -86,6 +86,27 @@ class SCILoaderTests(unittest.TestCase):
                     result[:, end:] -= lower[:, end:, base:end] @ result[:, base:end]
                 torch.testing.assert_close(result @ lower, torch.eye(n, dtype=lower.dtype).expand_as(result))
 
+    def test_padded_block_cholesky_reference(self):
+        torch.manual_seed(42)
+        for n in (1, 15, 16, 17, 31, 32, 33, 65):
+            with self.subTest(n=n):
+                source = torch.randn(2, n, n, dtype=torch.float64)
+                matrix = source @ source.mT / n + torch.eye(n, dtype=source.dtype)
+                work = matrix.clone()
+                for base in range(0, n, 16):
+                    width = min(16, n - base)
+                    padded = torch.eye(16, dtype=source.dtype).expand(2, 16, 16).clone()
+                    padded[:, :width, :width] = work[:, base:base + width, base:base + width]
+                    diagonal = torch.linalg.cholesky(padded)[:, :width, :width]
+                    work[:, base:base + width, base:base + width] = diagonal
+                    end = base + width
+                    if end < n:
+                        panel = torch.linalg.solve_triangular(
+                            diagonal, work[:, end:, base:end].mT, upper=False).mT
+                        work[:, end:, base:end] = panel
+                        work[:, end:, end:] -= panel @ panel.mT
+                torch.testing.assert_close(torch.tril(work), torch.linalg.cholesky(matrix))
+
 
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA is not available")
 class SCIIntegrationTests(unittest.TestCase):
@@ -93,7 +114,7 @@ class SCIIntegrationTests(unittest.TestCase):
         major, minor = torch.cuda.get_device_capability()
         extension = _load_sci_extension(major * 100 + minor * 10)
         stream = torch.cuda.Stream()
-        for n in (2, 16, 32, 33, 48):
+        for n in (2, 15, 16, 17, 31, 32, 33, 48, 65):
             with self.subTest(n=n), torch.cuda.stream(stream):
                 generator = torch.Generator(device="cuda").manual_seed(n)
                 matrix = torch.randn(2, n, n, device="cuda", generator=generator)
@@ -102,6 +123,15 @@ class SCIIntegrationTests(unittest.TestCase):
                 actual = extension.LaunchSCI(matrix.contiguous(), 60, epsilon, 1e-5)
                 expected = reference(matrix, epsilon)
                 torch.testing.assert_close(actual, expected, rtol=3e-3, atol=3e-4)
+
+    def test_large_partial_tile(self):
+        major, minor = torch.cuda.get_device_capability()
+        extension = _load_sci_extension(major * 100 + minor * 10)
+        n = 1025
+        eye = torch.eye(n, device="cuda")
+        actual = extension.LaunchSCI((2.0 * eye).unsqueeze(0), 8, 0.1, 1e-5)
+        expected = eye * (2.1 ** -0.25)
+        torch.testing.assert_close(actual[0], expected, rtol=3e-3, atol=3e-4)
 
     def test_invalid_inputs_and_numerical_failure(self):
         major, minor = torch.cuda.get_device_capability()

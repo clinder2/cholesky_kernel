@@ -74,8 +74,10 @@ factor, not the symmetric matrix power `(A + epsilon I)^(-1/4)`. The SCIShampoo
 optimizer calls this through the PyTorch wrapper in `csrc/sci_torch.cuh`.
 
 For all sizes the multi-launch pipeline uses batched cuBLAS GEMM for the
-Newton--Schulz iterations, 16 x 16 blocked Cholesky updates, and tiled cuSolverDx
-TRSM solves with cuBLAS GEMM updates for the triangular inverse. It
+Newton--Schulz iterations, 16 x 16 cuSolverDx POTRF diagonal tiles with custom
+panel and trailing Cholesky updates, and tiled cuSolverDx TRSM solves with
+cuBLAS GEMM updates for the triangular inverse. Partial diagonal tiles are
+padded with an identity. It
 supports `1 <= N <= 46340` and batches up to 65535, subject to GPU memory and
 launch limits. This upper dimension bound is an indexing limit, not a practical
 performance recommendation. Positive damping, iteration count and residual

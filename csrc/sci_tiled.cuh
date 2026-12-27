@@ -84,25 +84,40 @@ static __global__ void prepare_root(
 }
 
 // Each panel is already updated by all previous panels.
+template<class POTRF>
 static __global__ void chol_diagonal(float* matrix, int* info, int n, int base) {
+    extern __shared__ __align__(16) unsigned char storage[];
+    float* tile = reinterpret_cast<float*>(storage);
+    __shared__ typename POTRF::status_type status;
     int batch = blockIdx.x;
-    if (threadIdx.x != 0 || info[batch] != SCI_SUCCESS) return;
+    if (info[batch] != SCI_SUCCESS) return;
+    const unsigned int tid = threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z);
+    const unsigned int threads = blockDim.x * blockDim.y * blockDim.z;
     float* a = matrix + static_cast<size_t>(batch) * n * n;
-    int end = min(base + TILE, n);
-    for (int col = base; col < end; ++col) {
-        float diagonal = a[col * n + col];
-        for (int k = base; k < col; ++k)
-            diagonal = fmaf(-a[col * n + k], a[col * n + k], diagonal);
-        if (!(diagonal > 0.0f) || !isfinite(diagonal)) {
-            info[batch] = SCI_NOT_POSITIVE_DEFINITE;
-            return;
-        }
-        a[col * n + col] = sqrtf(diagonal);
-        for (int row = col + 1; row < end; ++row) {
-            float value = a[row * n + col];
-            for (int k = base; k < col; ++k)
-                value = fmaf(-a[row * n + k], a[col * n + k], value);
-            a[row * n + col] = value / a[col * n + col];
+    if (tid == 0) status = 0;
+    for (unsigned int index = tid; index < TILE * TILE; index += threads) {
+        int row = index / TILE, col = index % TILE;
+        int r = base + row, c = base + col;
+        tile[row * POTRF::lda + col] = r < n && c < n && row >= col
+            ? a[static_cast<size_t>(r) * n + c]
+            : (row == col && r >= n ? 1.0f : 0.0f);
+    }
+    __syncthreads();
+    whitening::chol<POTRF>(tile, &status);
+    __syncthreads();
+    if (status != 0) {
+        if (tid == 0) info[batch] = SCI_NOT_POSITIVE_DEFINITE;
+        return;
+    }
+    for (unsigned int index = tid; index < TILE * TILE; index += threads) {
+        int row = index / TILE, col = index % TILE;
+        int r = base + row, c = base + col;
+        if (r < n && c < n && row >= col) {
+            float value = tile[row * POTRF::lda + col];
+            if (!isfinite(value) || (row == col && !(value > 0.0f))) {
+                atomicExch(info + batch, SCI_NOT_POSITIVE_DEFINITE);
+            }
+            a[static_cast<size_t>(r) * n + c] = value;
         }
     }
 }

@@ -1,5 +1,6 @@
 #include "../csrc/sci_kernel.cuh"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -147,7 +148,62 @@ static void run_large_case(int n, float epsilon) {
              {SCI_SUCCESS, SCI_INVALID_INPUT}, {root, {}});
 }
 
+static void check_potrf_diagonal_tile(int n, int base) {
+    using POTRF = whitening::BatchedCholesky<WHITENING_SM, sci_tiled::TILE>;
+    constexpr size_t buffer = static_cast<size_t>(POTRF::lda) * sci_tiled::TILE * sizeof(float);
+    constexpr size_t shared = POTRF::shared_memory_size > buffer ? POTRF::shared_memory_size : buffer;
+    constexpr int batch = 3;
+    const int elements = n * n;
+    std::vector<float> input(batch * elements, 0.0f);
+    for (int b = 0; b < batch; ++b) {
+        for (int row = 0; row < n; ++row) {
+            for (int col = 0; col < n; ++col)
+                input[b * elements + row * n + col] = row == col ? 4.0f : 0.1f;
+        }
+    }
+    input[elements + base * n + base] = -1.0f;
+    std::vector<int> statuses = {SCI_SUCCESS, SCI_SUCCESS, SCI_INVALID_INPUT};
+    float* device_input;
+    int* device_info;
+    CUDA_CHECK(cudaMalloc(&device_input, input.size() * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&device_info, statuses.size() * sizeof(int)));
+    CUDA_CHECK(cudaMemcpy(device_input, input.data(), input.size() * sizeof(float),
+                          cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(device_info, statuses.data(), statuses.size() * sizeof(int),
+                          cudaMemcpyHostToDevice));
+    sci_tiled::chol_diagonal<POTRF><<<batch, POTRF::block_dim, shared>>>(
+        device_input, device_info, n, base);
+    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(cudaDeviceSynchronize());
+    std::vector<float> output(input.size());
+    CUDA_CHECK(cudaMemcpy(output.data(), device_input, output.size() * sizeof(float),
+                          cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(statuses.data(), device_info, statuses.size() * sizeof(int),
+                          cudaMemcpyDeviceToHost));
+    check(statuses[0] == SCI_SUCCESS, "positive definite diagonal tile succeeds");
+    check(statuses[1] == SCI_NOT_POSITIVE_DEFINITE, "bad diagonal tile is reported");
+    check(statuses[2] == SCI_INVALID_INPUT, "previous batch status is preserved");
+    int width = std::min(sci_tiled::TILE, n - base);
+    for (int row = 0; row < width; ++row) {
+        for (int col = 0; col <= row; ++col) {
+            double reconstructed = 0.0;
+            for (int k = 0; k <= col; ++k)
+                reconstructed += output[(base + row) * n + base + k] *
+                                 output[(base + col) * n + base + k];
+            check(std::fabs(reconstructed - input[(base + row) * n + base + col]) < 1e-4,
+                  "cuSolverDx tile reconstructs the original matrix");
+        }
+    }
+    for (int i = 0; i < elements; ++i)
+        check(output[2 * elements + i] == input[2 * elements + i],
+              "failed input must not be modified");
+    CUDA_CHECK(cudaFree(device_input));
+    CUDA_CHECK(cudaFree(device_info));
+}
+
 int main() {
+    check_potrf_diagonal_tile(16, 0);
+    check_potrf_diagonal_tile(19, 16);
     constexpr int n = 3;
     constexpr float epsilon = 1e-4f;
     const std::vector<double> root = {
