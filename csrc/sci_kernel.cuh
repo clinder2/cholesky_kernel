@@ -30,7 +30,7 @@ constexpr int SOLVE_TILE = 32;
 static __global__ void correction(float* t, int n) {
     size_t count = static_cast<size_t>(n) * n, offset = blockIdx.x * count;
     for (size_t i = threadIdx.x; i < count; i += blockDim.x)
-        t[offset + i] = 0.5f * ((i / n == i % n ? 3.0f : 0.0f) - t[offset + i]);
+        t[offset + i] = 0.5f * ((int)(i / n == i % n) * 3.0f) - t[offset + i]);
 }
 
 static __global__ void identity(float* output, int n) {
