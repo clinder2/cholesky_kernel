@@ -146,21 +146,25 @@ class SCIShampoo(Optimizer):
                 tolerance = group.get("sci_tolerance", 1e-5)
                 if iterations < 1 or tolerance <= 0:
                     raise ValueError("sci_iterations and sci_tolerance must be positive.")
-                left_input = next_L + matrix_eps * torch.eye(
-                    next_L.shape[-1], dtype=next_L.dtype, device=next_L.device
-                )
-                right_input = next_R + matrix_eps * torch.eye(
-                    next_R.shape[-1], dtype=next_R.dtype, device=next_R.device
-                )
-                left = SqrtmNewtonSchulz(left_input, num_iters=iterations, tolerance=tolerance)
-                right = SqrtmNewtonSchulz(right_input, num_iters=iterations, tolerance=tolerance)
+                # left_input = next_L + matrix_eps * torch.eye(
+                #     next_L.shape[-1], dtype=next_L.dtype, device=next_L.device
+                # )
+                # right_input = next_R + matrix_eps * torch.eye(
+                #     next_R.shape[-1], dtype=next_R.dtype, device=next_R.device
+                # )
+                left = SqrtmNewtonSchulz(next_L, num_iters=iterations, tolerance=tolerance)
+                right = SqrtmNewtonSchulz(next_R, num_iters=iterations, tolerance=tolerance)
                 for root, matrix in ((left, left_input), (right, right_input)):
                     residual = torch.linalg.matrix_norm(root @ root - matrix, dim=(-2, -1))
                     norm = torch.linalg.matrix_norm(matrix, dim=(-2, -1))
                     if not torch.isfinite(root).all(): #or torch.any(residual > tolerance * norm):
                         raise RuntimeError("Newton--Schulz square root did not converge.")
-                left = (left + left.mT) * 0.5
-                right = (right + right.mT) * 0.5
+                left = (left + left.mT) * 0.5 + matrix_eps * torch.eye(
+                    left.shape[-1], dtype=left.dtype, device=left.device
+                )
+                right = (right + right.mT) * 0.5 + matrix_eps * torch.eye(
+                    right.shape[-1], dtype=right.dtype, device=right.device
+                )
                 left = torch.linalg.solve_triangular(torch.linalg.cholesky(left), torch.eye(
                     next_L.shape[-1], dtype=next_L.dtype, device=next_L.device
                 ), upper=False)
