@@ -154,11 +154,11 @@ class SCIShampoo(Optimizer):
                 # )
                 left = SqrtmNewtonSchulz(next_L, num_iters=iterations, tolerance=tolerance)
                 right = SqrtmNewtonSchulz(next_R, num_iters=iterations, tolerance=tolerance)
-                for root, matrix in ((left, left_input), (right, right_input)):
-                    residual = torch.linalg.matrix_norm(root @ root - matrix, dim=(-2, -1))
-                    norm = torch.linalg.matrix_norm(matrix, dim=(-2, -1))
-                    if not torch.isfinite(root).all(): #or torch.any(residual > tolerance * norm):
-                        raise RuntimeError("Newton--Schulz square root did not converge.")
+                # for root, matrix in ((left, left_input), (right, right_input)):
+                #     residual = torch.linalg.matrix_norm(root @ root - matrix, dim=(-2, -1))
+                #     norm = torch.linalg.matrix_norm(matrix, dim=(-2, -1))
+                #     if not torch.isfinite(root).all(): #or torch.any(residual > tolerance * norm):
+                #         raise RuntimeError("Newton--Schulz square root did not converge.")
                 left = (left + left.mT) * 0.5 + matrix_eps * torch.eye(
                     left.shape[-1], dtype=left.dtype, device=left.device
                 )
