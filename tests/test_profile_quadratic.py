@@ -1,4 +1,5 @@
 import ast
+import csv
 import json
 import math
 import os
@@ -9,7 +10,10 @@ from unittest import mock
 
 import torch
 
-from notebooks.profile_quadratic import VARIANTS, QuadraticModel, get_lr, make_optimizer
+from notebooks.profile_quadratic import (
+    VARIANTS, QuadraticModel, get_lr, make_optimizer, prepare_timing_events,
+    step, write_timings,
+)
 from shampoo_package.SCIShampoo import SCIShampoo
 from shampoo_package.Shampoo import Shampoo
 
@@ -106,6 +110,73 @@ class QuadraticProfilingTests(unittest.TestCase):
         model = QuadraticModel(a, weight)
         model().backward()
         torch.testing.assert_close(model.weight.grad, a.mT @ (a @ weight - a))
+
+    def test_step_records_events_around_optimizer_on_current_stream(self):
+        model = QuadraticModel(torch.eye(2), torch.ones(2, 2))
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+        stream = mock.sentinel.stream
+        start, end = mock.Mock(), mock.Mock()
+        calls = mock.Mock()
+        calls.attach_mock(start, "start")
+        calls.attach_mock(end, "end")
+        original_step = optimizer.step
+
+        def optimizer_step():
+            calls.optimizer_step()
+            return original_step()
+
+        with mock.patch("torch.cuda.current_stream", return_value=stream) as current_stream, \
+             mock.patch("torch.cuda.nvtx.range_push"), \
+             mock.patch("torch.cuda.nvtx.range_pop"), \
+             mock.patch.object(optimizer, "step", side_effect=optimizer_step), \
+             mock.patch("builtins.print"):
+            step(model, optimizer, 0, 10, (start, end))
+        current_stream.assert_called_once_with(model.weight.device)
+        self.assertEqual(calls.mock_calls, [
+            mock.call.start.record(stream), mock.call.optimizer_step(),
+            mock.call.end.record(stream),
+        ])
+
+    def test_prepare_events_initializes_and_synchronizes_stream(self):
+        stream = mock.Mock()
+        events = [mock.Mock() for _ in range(4)]
+        with mock.patch("torch.cuda.current_stream", return_value=stream) as current_stream, \
+             mock.patch("torch.cuda.Event", side_effect=events) as event:
+            timings = prepare_timing_events(2, torch.device("cuda"))
+        current_stream.assert_called_once_with(torch.device("cuda"))
+        self.assertEqual(event.call_args_list, [mock.call(enable_timing=True)] * 4)
+        self.assertEqual(timings, [(events[0], events[1]), (events[2], events[3])])
+        for item in events:
+            item.record.assert_called_once_with(stream)
+        stream.synchronize.assert_called_once_with()
+
+    def test_write_timings_preserves_iteration_order(self):
+        first, second, end = mock.Mock(), mock.Mock(), mock.Mock()
+        first.elapsed_time.return_value = 1.25
+        second.elapsed_time.return_value = 3.5
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "timings.csv"
+            with mock.patch("builtins.print"):
+                write_timings(path, [(first, end), (second, end)])
+            with path.open(newline="") as output:
+                self.assertEqual(list(csv.reader(output)), [
+                    ["iteration", "optimizer_step_ms"], ["0", "1.25"], ["1", "3.5"],
+                ])
+        first.elapsed_time.assert_called_once_with(end)
+        second.elapsed_time.assert_called_once_with(end)
+
+    @unittest.skipUnless(torch.cuda.is_available(), "CUDA is required")
+    def test_cuda_step_events_measure_optimizer(self):
+        model = QuadraticModel(torch.eye(2, device="cuda"),
+                               torch.ones(2, 2, device="cuda"))
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+        timings = prepare_timing_events(1, model.weight.device)
+        with mock.patch("builtins.print"):
+            step(model, optimizer, 0, 10, timings[0])
+        torch.cuda.synchronize(model.weight.device)
+        self.assertEqual(len(timings), 1)
+        self.assertGreater(timings[0][0].elapsed_time(timings[0][1]), 0)
+        self.assertFalse(torch.equal(model.weight, torch.ones_like(model.weight)))
 
     def test_optimizer_variants(self):
         p = torch.nn.Parameter(torch.ones(2, 2))

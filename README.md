@@ -41,17 +41,22 @@ the current stream. The custom square-root residual checks currently reject
 nonfinite results only; `sci_tolerance` is validated but not applied to those
 checks.
 
-The final cell of `notebooks/profiling.ipynb` runs three separate Nsight Systems
-profiles of the quadratic workload in `notebooks/profile_quadratic.py`: Shampoo,
-SCIShampoo with PyTorch, and SCIShampoo with the custom CUDA kernel. Each uses
-the same seed, initialization, and 1,000-step schedule: 10% linear warmup, a
-constant rate through 80%, then cosine decay. A separate five-step prewarm
-occurs before capture and the optimizer state is reset. It requires a Colab GPU,
-Nsight Systems (`nsys`), a mounted Google Drive, and the CUDA extension build
-prerequisites. Reports are recorded locally and copied to a timestamped
-`MyDrive/cholesky_kernel/traces/nsight_*` directory as `.nsys-rep` files.
-Open them in the Nsight Systems desktop UI. The custom wrapper synchronizes to
-check errors, so its synchronization overhead is included in its profile.
+The final cell of `notebooks/profiling.ipynb` profiles the selected `variants`
+of the quadratic workload in `notebooks/profile_quadratic.py`. For each variant
+it runs an unprofiled CUDA-event timing pass, then a separate Nsight Compute
+capture. Both use the same seed, initialization, and optimizer settings. A
+five-step prewarm occurs before each run and the optimizer state is reset.
+The cell requires a Colab GPU, Nsight Compute (`ncu`), a mounted Google Drive,
+and any prerequisites for selected custom CUDA extensions. It copies the
+per-step `<variant>_timings.csv` and `.ncu-rep` files to a timestamped
+`MyDrive/cholesky_kernel/traces/nsight_*` directory. The CSV's zero-based
+iteration and milliseconds cover `optimizer.step()` only, excluding forward and
+backward. Events measure elapsed time on the current CUDA stream, including
+stream idle time from host synchronization; they are not sums of kernel times
+or full CPU wall time. The timing pass is separate because profiler replay
+changes execution time. The Compute report captures only the first 20
+optimizer kernels, not a complete step. For a direct timing run, invoke the
+worker with `--timings-csv /path/to/timings.csv` outside any profiler.
 
 Run the SCI extension tests from the repository root (CUDA tests are skipped
 without a CUDA GPU):
