@@ -138,7 +138,7 @@ def main():
 
     torch.manual_seed(args.seed)
     device = torch.device("cuda")
-    a = 0.5 * torch.rand(args.size, args.size, device=device) / math.sqrt(args.size)
+    a = torch.rand(args.size, args.size, device=device)# / math.sqrt(args.size) 0.5 * 
     initial_weight = torch.rand(args.size, args.size, device=device)
     defaults = {'lr': args.lr, 'beta': args.beta, 'matrix_eps': args.matrix_eps}
     global LR_SCHEDULE
